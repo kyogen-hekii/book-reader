@@ -1,9 +1,9 @@
 // Optional: verify the real Claude startup screen without sending any prompts.
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import path from "node:path";
 import {createRequire} from "node:module";
 import {fileURLToPath} from "node:url";
+import {findChromium} from "./find-chromium.mjs";
 
 const appDir=path.resolve(path.dirname(fileURLToPath(import.meta.url)),"..");
 const workspace=path.resolve(appDir,"../..");
@@ -13,13 +13,7 @@ const base=process.env.READER_URL||"http://127.0.0.1:8010";
 const item=process.env.READER_ITEM||"books/UMLモデリング基本レッスン";
 const statusUrl=base+"/api/terminal?"+new URLSearchParams({item});
 const previous=await (await fetch(statusUrl)).json();
-let executablePath=process.env.READER_CHROMIUM;
-if(!executablePath) {
-  const cache=path.join(process.env.LOCALAPPDATA,"ms-playwright");
-  const names=(await fs.readdir(cache)).filter(name=>/^chromium-/.test(name)).sort().reverse();
-  executablePath=path.join(cache,names[0],"chrome-win64/chrome.exe");
-}
-const browser=await chromium.launch({headless:true,executablePath});
+const browser=await chromium.launch({headless:true,executablePath:await findChromium()});
 try {
   const page=await browser.newPage({viewport:{width:1600,height:1000}});
   const errors=[]; page.on("pageerror",error=>errors.push(String(error)));

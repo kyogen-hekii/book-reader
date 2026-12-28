@@ -1,12 +1,21 @@
-"""Persistent Windows ConPTY sessions, shared by browser terminal clients."""
+"""Persistent terminal sessions, shared by browser terminal clients.
+
+Windows uses ConPTY through pywinpty; Linux uses a pseudo terminal from the standard library.
+"""
+import codecs
 from collections import deque
 import importlib.util
 import json
 import os
+from pathlib import Path
 import secrets
+import select
+import shlex
 import shutil
+import signal
 import socket
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -16,10 +25,17 @@ import assistant
 HISTORY_LIMIT = 4 * 1024 * 1024  # Characters; the browser also saves a screen snapshot.
 WINDOW = 128 * 1024
 CHUNK = 16 * 1024
+PENDING_LIMIT = 1024 * 1024  # Bytes typed or pasted but not yet accepted by the program.
+BACKEND = "ConPTY" if os.name == "nt" else "PTY"
+BASHRC = Path(__file__).resolve().with_name("terminal.bashrc")
 
 
 def available():
-    return os.name == "nt" and importlib.util.find_spec("winpty") is not None and importlib.util.find_spec("simple_websocket") is not None
+    if importlib.util.find_spec("simple_websocket") is None:
+        return False
+    if os.name == "nt":
+        return importlib.util.find_spec("winpty") is not None
+    return sys.platform == "linux"
 
 
 def dimensions(cols, rows):
@@ -28,9 +44,190 @@ def dimensions(cols, rows):
     return max(10, min(500, cols)), max(5, min(300, rows))
 
 
+class WindowsPty:
+    def __init__(self, command, cwd, env, cols, rows):
+        from winpty import Backend, PtyProcess
+        # Pass a truthy string: pywinpty's spawn treats integer zero as an unset backend.
+        self.process = PtyProcess.spawn(command, cwd=cwd, env=env,
+                                        dimensions=(rows, cols), backend=str(int(Backend.ConPTY)))
+
+    def read(self, size):
+        return self.process.read(size)
+
+    def write(self, data):
+        self.process.write(data)
+
+    def resize(self, cols, rows):
+        self.process.setwinsize(rows, cols)
+
+    def isalive(self):
+        return self.process.pty.isalive()
+
+    def terminate(self):
+        """End the process tree started for this terminal."""
+        result = subprocess.run(["taskkill", "/PID", str(self.process.pid), "/T", "/F"],
+                                capture_output=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
+        if result.returncode and self.isalive():
+            raise OSError("端末プロセスを終了できませんでした")
+
+    def close(self):
+        try:
+            self.process.pty.cancel_io()
+        except Exception:
+            pass
+        # PtyProcess.isalive() sets closed=True on exit, making close() a
+        # no-op before its sockets are closed (pywinpty 3.0.5). Close both
+        # channels explicitly, then release ConPTY's native host handle.
+        try:
+            self.process.fileobj.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        self.process.fileobj.close()
+        self.process._server.close()
+        self.process._thread.join(timeout=2)
+        self.process.closed = True
+        self.process.pty = None
+
+
+# Runs in the new session before the command. It makes the terminal the controlling one, which Ctrl+C and
+# job control need, and undoes ignored signals inherited from "nohup" or "&". A separate program does
+# this because preexec_fn is unsafe in a threaded server.
+LAUNCHER = """import fcntl, os, signal, sys, termios
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+for number in signal.valid_signals() - {signal.SIGKILL, signal.SIGSTOP}:
+    signal.signal(number, signal.SIG_DFL)
+os.execv(sys.argv[1], sys.argv[1:])
+"""
+
+
+class PosixPty:
+    """A Linux pseudo terminal with the same interface as WindowsPty.
+
+    The thread calling read() does all I/O on the non-blocking master and is the only one
+    to close it, so a program that stops reading its input cannot block the server.
+    """
+    def __init__(self, command, cwd, env, cols, rows):
+        import termios
+        self.lock = threading.Lock()
+        self.closed = False
+        self.pending = bytearray()
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self.master, slave = os.openpty()
+        try:
+            termios.tcsetwinsize(slave, (rows, cols))
+            attributes = termios.tcgetattr(slave)
+            attributes[0] |= getattr(termios, "IUTF8", 0o40000)  # Backspace erases whole characters.
+            termios.tcsetattr(slave, termios.TCSANOW, attributes)
+            self.process = subprocess.Popen([sys.executable, "-IS", "-c", LAUNCHER, *command], cwd=cwd, env=env,
+                                            stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
+        except BaseException:
+            os.close(self.master)
+            raise
+        finally:
+            os.close(slave)
+        os.set_blocking(self.master, False)
+        self.wake = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC)
+
+    def read(self, size):
+        poller = select.poll()
+        poller.register(self.wake, select.POLLIN)
+        while True:
+            poller.register(self.master, select.POLLIN | (select.POLLOUT if self.pending else 0))
+            events = dict(poller.poll(500))
+            with self.lock:
+                if self.wake in events:
+                    os.eventfd_read(self.wake)
+                if self.closed:
+                    break
+                ready = events.get(self.master, 0)
+                try:
+                    if ready & select.POLLOUT and self.pending:
+                        del self.pending[:os.write(self.master, self.pending[:CHUNK])]
+                    if ready & ~select.POLLOUT:
+                        data = os.read(self.master, size)
+                        if not data:
+                            break
+                        text = self.decoder.decode(data)
+                        if text:
+                            return text
+                except BlockingIOError:
+                    pass
+                except OSError:  # EIO: the shell and its programs have closed the terminal.
+                    break
+            # A background job can keep the terminal open after the shell exits.
+            if not events and not self.isalive():
+                break
+        with self.lock:
+            self.closed = True
+            os.close(self.master)
+            os.close(self.wake)
+        try:
+            self.process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            pass
+        raise EOFError
+
+    def write(self, data):
+        with self.lock:
+            if self.closed:
+                raise OSError("端末は終了しています")
+            data = data.encode("utf-8", "replace")
+            if len(self.pending) + len(data) > PENDING_LIMIT:
+                raise OSError("端末のプログラムが入力を受け付けていません")
+            self.pending += data
+            os.eventfd_write(self.wake, 1)
+
+    def resize(self, cols, rows):
+        import termios
+        with self.lock:
+            if not self.closed:
+                termios.tcsetwinsize(self.master, (rows, cols))
+
+    def isalive(self):
+        return self.process.poll() is None
+
+    def _members(self):
+        """Running processes of this terminal's session, including the shell's jobs."""
+        members = []
+        for entry in Path("/proc").iterdir():
+            if entry.name.isdigit():
+                try:
+                    state, _, _, session = (entry / "stat").read_text(errors="replace").rpartition(")")[2].split()[:4]
+                except OSError:
+                    continue
+                if int(session) == self.process.pid and state not in "ZX":
+                    members.append(int(entry.name))
+        return members
+
+    def _signal(self, *numbers):
+        for pid in self._members():
+            for number in numbers:
+                try:
+                    os.kill(pid, number)
+                except (ProcessLookupError, PermissionError):  # Already gone, or run through sudo.
+                    break
+
+    def terminate(self):
+        """End the session as closing a terminal window does, then force what is left."""
+        self._signal(signal.SIGHUP, signal.SIGCONT)
+        deadline = time.monotonic() + 3
+        while self._members() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self._signal(signal.SIGKILL)
+        try:
+            self.process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            raise OSError("端末プロセスを終了できませんでした") from None
+
+    def close(self):
+        with self.lock:
+            if not self.closed:
+                self.closed = True
+                os.eventfd_write(self.wake, 1)
+
+
 class Session:
     def __init__(self, item, command, cols, rows, extra_env=None):
-        from winpty import Backend, PtyProcess
         self.id = uuid.uuid4().hex
         self.item = item
         self.command = command
@@ -45,21 +242,20 @@ class Session:
         self.cleanup_lock = threading.RLock()
         self.disposed = False
         env = assistant.child_env()
-        # These come from the shell that started the server (VS Code, or an agent's tool shell that
-        # sets NO_COLOR). This terminal declares its own type and colors below.
-        for key in ("NO_COLOR", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"):
+        # These come from the shell that started the server (VS Code, tmux, or an agent's tool shell
+        # that sets NO_COLOR). This terminal declares its own type and colors below.
+        for key in ("NO_COLOR", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "TMUX", "TMUX_PANE", "STY"):
             env.pop(key, None)
         env.update(TERM="xterm-256color", COLORTERM="truecolor", PYTHONUTF8="1", **(extra_env or {}))
-        # Pass a truthy string: pywinpty's spawn treats integer zero as an unset backend.
-        self.process = PtyProcess.spawn(command, cwd=str(item.root), env=env,
-                                        dimensions=(self.rows, self.cols), backend=str(int(Backend.ConPTY)))
-        self.reader = threading.Thread(target=self._read, name="reader-conpty-" + self.id, daemon=True)
+        backend = WindowsPty if os.name == "nt" else PosixPty
+        self.pty = backend(command, str(item.root), env, self.cols, self.rows)
+        self.reader = threading.Thread(target=self._read, name="reader-pty-" + self.id, daemon=True)
         self.reader.start()
 
     def _read(self):
         try:
             while True:
-                data = self.process.read(CHUNK)
+                data = self.pty.read(CHUNK)
                 if not data:
                     continue
                 with self.lock:
@@ -83,23 +279,7 @@ class Session:
             if self.disposed:
                 return
             self.disposed = True
-            pty = self.process.pty
-            try:
-                pty.cancel_io()
-            except Exception:
-                pass
-            # PtyProcess.isalive() sets closed=True on exit, making close() a
-            # no-op before its sockets are closed (pywinpty 3.0.5). Close both
-            # channels explicitly, then release ConPTY's native host handle.
-            try:
-                self.process.fileobj.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-            self.process.fileobj.close()
-            self.process._server.close()
-            self.process._thread.join(timeout=2)
-            self.process.closed = True
-            self.process.pty = None
+            self.pty.close()
 
     def status(self):
         with self.lock:
@@ -129,13 +309,13 @@ class Session:
         with self.lock:
             if not self.alive or self.stopping:
                 raise ValueError("端末は終了しています")
-            self.process.write(data)
+            self.pty.write(data)
 
     def resize(self, cols, rows):
         cols, rows = dimensions(cols, rows)
         with self.lock:
             if self.alive and (cols, rows) != (self.cols, self.rows):
-                self.process.setwinsize(rows, cols)
+                self.pty.resize(cols, rows)
                 self.cols, self.rows = cols, rows
 
     def stop(self):
@@ -145,15 +325,31 @@ class Session:
             self.stopping = True
             # Only terminate the process tree created for this session; detached browser
             # clients never call stop, so refresh/navigation keeps the terminal alive.
-            if self.process.pty.isalive():
-                result = subprocess.run(["taskkill", "/PID", str(self.process.pid), "/T", "/F"],
-                                        capture_output=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
-                if result.returncode and self.process.pty.isalive():
+            if self.pty.isalive():
+                try:
+                    self.pty.terminate()
+                except OSError:
                     self.stopping = False
-                    raise OSError("端末プロセスを終了できませんでした")
+                    raise
             self.dispose()
         self.reader.join(timeout=2)
         self.alive = False
+
+
+def inside_shell(command):
+    """Start Claude inside the platform's shell, which stays open after Claude exits."""
+    if os.name == "nt":
+        shell = shutil.which("pwsh") or shutil.which("powershell")
+        if shell:
+            # The arguments travel in environment variables, so the multi-line context needs no shell quoting.
+            script = "& " + " ".join(f"$env:READER_ARG{i}" for i in range(len(command)))
+            return [shell, "-NoLogo", "-NoExit", "-Command", script], {f"READER_ARG{i}": arg for i, arg in enumerate(command)}
+    else:
+        shell = shutil.which("bash")
+        if shell:
+            # Bash runs the command from its startup file, so Claude is an ordinary job of that shell.
+            return [shell, "--rcfile", str(BASHRC), "-i"], {"READER_COMMAND": shlex.join(command)}
+    return command, {}
 
 
 class Sessions:
@@ -172,7 +368,7 @@ class Sessions:
 
     def start(self, request):
         if not available():
-            raise ValueError("Windows の Python に pywinpty と simple-websocket をインストールしてください")
+            raise ValueError("アプリの Python に requirements.txt の依存パッケージをインストールしてください（端末は Windows と Linux に対応）")
         item = self.store.item(request.get("item", ""))
         document = None
         if request.get("path"):
@@ -207,13 +403,7 @@ class Sessions:
                     if model not in ("opus", "sonnet", "haiku"):
                         raise ValueError("モデル指定が不正です")
                     command.extend(["--model", model])
-                shell = shutil.which("pwsh") or shutil.which("powershell")
-                if shell:
-                    # Start Claude inside PowerShell, which stays open after Claude exits. The arguments
-                    # travel in environment variables, so the multi-line context needs no shell quoting.
-                    extra_env = {f"READER_ARG{i}": arg for i, arg in enumerate(command)}
-                    script = "& " + " ".join(f"$env:READER_ARG{i}" for i in range(len(command)))
-                    command = [shell, "-NoLogo", "-NoExit", "-Command", script]
+                command, extra_env = inside_shell(command)
             self.by_item[item.id] = Session(item, command, request.get("cols", 80), request.get("rows", 24), extra_env)
             return self.status(item.id)
 

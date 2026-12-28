@@ -1,6 +1,6 @@
 # Relative paths are resolved from this file, independent of the working directory.
 [server]
-host = "127.0.0.1"
+host = "127.0.0.1" # Only this PC. config.debian.toml shows how to serve other devices.
 port = 8010
 
 [[libraries]]
@@ -26,12 +26,12 @@ figures = "assets"
 
 [integrations]
 claude = "claude"
-chromium = "" # Automatic Windows / Scoop / Playwright detection when empty.
+chromium = "" # Automatic Windows / Scoop / Playwright / Linux detection when empty.
 
 [runtime]
 path = ".state"
 
 [terminal]
-# Empty starts integrations.claude inside PowerShell in the selected book's folder.
-# To open only a shell: command = ["pwsh", "-NoLogo"]
+# Empty starts integrations.claude inside PowerShell (Windows) or bash (Linux) in the selected book's folder.
+# To open only a shell: command = ["pwsh", "-NoLogo"], or ["bash"] on Linux
 command = []

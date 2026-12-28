@@ -1060,7 +1060,7 @@ function fillProp(box, neu, ctx, ready) {
     <div class="pa">${ctx ? `<button class="pri" data-p="apply">${neu.trim() ? "適用" : "削除する"}</button>` : ""}<button data-p="copy">コピー</button></div>`;
   box.querySelector(".pa").addEventListener("click", e => {
     const b = e.target.closest("button"); if (!b) return;
-    if (b.dataset.p === "copy") { navigator.clipboard.writeText(neu); toast("コピーしました"); }
+    if (b.dataset.p === "copy") Reader.copy(neu).then(() => toast("コピーしました"), e => toast("コピーに失敗しました: " + e.message));
     if (b.dataset.p === "apply" && applyProp(ctx, neu)) { b.textContent = "適用済み"; b.disabled = true; }
   });
 }

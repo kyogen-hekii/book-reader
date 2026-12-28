@@ -1,8 +1,10 @@
-"""Exercise real Windows ConPTY processes through the HTTP/WebSocket server."""
+"""Exercise real terminal processes (Windows ConPTY, Linux PTY) through the HTTP/WebSocket server."""
 from dataclasses import replace
 import json
 import os
 from pathlib import Path
+import shutil
+import signal
 import sys
 import tempfile
 import threading
@@ -21,10 +23,10 @@ from storage import Store
 import terminal
 
 
-@unittest.skipUnless(terminal.available(), "Requires Windows ConPTY and terminal dependencies")
+@unittest.skipUnless(terminal.available(), "Requires Windows or Linux and the terminal dependencies")
 class TerminalTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="reader-conpty-")
+        self.temporary = tempfile.TemporaryDirectory(prefix="reader-terminal-")
         root = Path(self.temporary.name)
         self.item_root = root / "library/日本語の本"
         (self.item_root / "notes").mkdir(parents=True)
@@ -188,6 +190,98 @@ class TerminalTests(unittest.TestCase):
             offset = 3600
             self.send(client, "input", data="idle\r")
             self.until(client, "ECHO: idle")
+
+
+@unittest.skipUnless(sys.platform == "linux", "Requires a Linux PTY")
+class LinuxShellTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="reader-shell-")
+        self.root = Path(self.temporary.name)
+        (self.root / ".bashrc").write_text("export FROM_BASHRC=loaded\nPS1='$ '\n", encoding="utf-8")
+        self.sessions = []
+
+    def tearDown(self):
+        for session in self.sessions:
+            session.stop()
+        self.temporary.cleanup()
+
+    def open(self, command, env=None):
+        command = [shutil.which(command[0]), *command[1:]]
+        item = SimpleNamespace(id="test/shell", title="shell", root=self.root)
+        session = terminal.Session(item, command, 90, 30, {"HOME": str(self.root), **(env or {})})
+        self.sessions.append(session)
+        return session
+
+    def until(self, session, target, timeout=10):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if target in session.output(session.base, terminal.HISTORY_LIMIT):
+                return
+            time.sleep(0.02)
+        self.fail(f"Timed out waiting for {target!r}: {session.output(session.base, terminal.HISTORY_LIMIT)[-400:]!r}")
+
+    def test_claude_runs_as_a_job_of_a_shell_that_stays_open(self):
+        script = 'echo "GOT $# [$2] $FROM_BASHRC [$READER_COMMAND]"; read -r line; echo "READ $line"'
+        argument = "複数行の\n'文脈' \"$HOME\" `x`"
+        session = self.open(*terminal.inside_shell(["bash", "-c", script, "claude", "--append-system-prompt", argument]))
+        self.until(session, "GOT 2 [複数行の\r\n'文脈' \"$HOME\" `x`] loaded []")
+        session.write("\x1a")
+        self.until(session, "Stopped")
+        session.write("fg\r")
+        # Input typed before the job is in the foreground would go to the shell.
+        end = time.monotonic() + 10
+        while os.tcgetpgrp(session.pty.master) == session.pty.process.pid and time.monotonic() < end:
+            time.sleep(0.02)
+        session.write("続き\r")
+        self.until(session, "READ 続き")
+        session.write("echo shell-$((40 + 2))\r")
+        self.until(session, "shell-42")
+        self.assertTrue(session.alive)
+
+    def test_stop_ends_programs_that_ignore_hangup(self):
+        session = self.open(["bash", "--norc", "-i"])
+        session.write("(trap '' HUP TERM; echo pid-$BASHPID-; while :; do sleep 0.2; done) &\r")
+        self.until(session, "-\r\n")
+        output = session.output(0, terminal.HISTORY_LIMIT)
+        pid = int(output.rsplit("pid-", 1)[1].split("-")[0])
+        os.kill(pid, 0)
+        session.stop()
+        self.assertFalse(session.alive)
+        self.assertFalse(session.reader.is_alive())
+        self.assertEqual(session.pty._members(), [])
+        self.assertFalse(Path(f"/proc/{pid}").exists())
+
+    def test_ctrl_c_works_when_the_server_ignores_interrupts(self):
+        # "nohup python app.py &" in a script starts the server this way.
+        previous = {number: signal.signal(number, signal.SIG_IGN) for number in (signal.SIGINT, signal.SIGHUP)}
+        try:
+            session = self.open(["bash", "-c", "trap 'echo HANGUP; exit' HUP; echo ready; sleep 30"])
+            self.until(session, "ready")
+            session.write("\x03")
+            session.reader.join(timeout=5)
+            self.assertFalse(session.alive)
+        finally:
+            for number, handler in previous.items():
+                signal.signal(number, handler)
+
+    def test_exit_is_noticed_while_a_detached_program_holds_the_terminal(self):
+        session = self.open(["bash", "-c", "setsid sleep 8 & echo bye"])
+        self.until(session, "bye")
+        session.reader.join(timeout=5)
+        self.assertFalse(session.alive)
+
+    def test_unread_input_does_not_block_output(self):
+        program = ("import sys, time, tty; tty.setraw(0); print('RAW', flush=True); time.sleep(1.5)\n"
+                   "for i in range(3000): print('x' * 70, flush=True)\n"
+                   "print('OUTPUT_END', flush=True); total = 0\n"
+                   "while total < 200000: total += len(sys.stdin.buffer.read1(65536))\n"
+                   "print('INPUT_END', total, flush=True)")
+        session = self.open([sys.executable, "-c", program])
+        self.until(session, "RAW")
+        for _ in range(2):
+            session.write("y" * 100000)
+        self.until(session, "OUTPUT_END")
+        self.until(session, "INPUT_END 200000")
 
 
 if __name__ == "__main__":

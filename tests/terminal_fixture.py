@@ -1,4 +1,4 @@
-"""Small real console program for ConPTY tests; never sends AI requests."""
+"""Small real console program for terminal tests; never sends AI requests."""
 import os
 from pathlib import Path
 import shutil

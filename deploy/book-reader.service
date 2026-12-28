@@ -1,0 +1,20 @@
+[Unit]
+Description=Book reader (books, notes and cards)
+After=network.target
+RequiresMountsFor=/srv/data/book-reader
+
+[Service]
+User=museg
+WorkingDirectory=/home/museg/book-reader
+# systemd's default PATH leaves out ~/.local/bin, where Claude Code is installed.
+Environment=PATH=/home/museg/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=LANG=C.UTF-8
+ExecStart=/home/museg/book-reader/.venv/bin/python app.py --config config.debian.toml
+Restart=on-failure
+RestartSec=5
+# SIGTERM goes to the app, which closes its terminals; anything left is killed afterwards.
+KillMode=mixed
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

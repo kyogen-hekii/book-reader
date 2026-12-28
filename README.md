@@ -4,12 +4,24 @@
 
 ## 起動
 
-Python 3.11 以降を使用します。このPCでは mise の Python 3.14 で確認しています。
+Python 3.11 以降を使用します。Windows と Linux で動きます。
+
+Windows（PowerShell）:
 
 ```powershell
 python -m pip install -r tools/reader/requirements.txt
 python tools/reader/app.py
 ```
+
+Linux（アプリのフォルダで。Debian は `python3-venv` が必要です）:
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python app.py
+```
+
+Debian で常駐させ、iPad など他の端末から使う手順は [deploy/README-debian.md](deploy/README-debian.md) にあります。以下の `python tools/reader/app.py` は、Linux では `.venv/bin/python app.py` に読み替えてください。
 
 ブラウザで <http://localhost:8010/> を開き、対象を選びます。アプリのフォルダからなら `python app.py` でも起動できます。設定は `app.py` と同じ場所の `config.toml` を読みます。
 
@@ -41,6 +53,19 @@ python tools/reader/app.py convert --item "books/書名"
 ```
 
 変換先に本文がある場合は停止します。再生成するときは `--force` を付けます。上書き前の本文はバックアップします。`--only 03` でファイル名に `03` を含む原文だけ変換できます。
+
+### 他の端末から開く
+
+既定ではこのPCからだけ開けます。`[server]` の `host` を `"0.0.0.0"`（または特定のIPv4アドレス）にすると、他の端末からも開けます。
+
+```toml
+[server]
+host = "0.0.0.0"
+port = 8010
+allowed_hosts = ["reader.example.ts.net"] # IPアドレスとこのPCのホスト名は指定不要
+```
+
+認証はありません。ポートに届く人は、本の書き換えに加えて、ターミナルからこのPCのコマンドを実行できます。TailscaleやLANなど、信頼できる範囲だけに公開してください。URLのホスト名がこのPCの名前・IPアドレス・`allowed_hosts` のどれでもない接続と、別サイトからの書き込みは拒否します。
 
 ## 対象とフォルダ構成
 
@@ -95,6 +120,8 @@ HTML は表示時に DOMPurify で処理します。スクリプト・イベン�
 - 起動後の初回保存で、元の内容を `.state/backups/<起動時刻>/<対象>/<種類>/<ファイル>` に保存します。保存は一時ファイルから置き換えます。
 - PDF は `<exports>/pdf/`、Anki は `<exports>/anki/` に出力します。
 
+Windowsで書いた画像パス（区切りの `\`、ファイル名と大文字・小文字が違うもの）は、Linuxでもそのまま表示できます。
+
 フォルダ名を設定で変更する際は、実際のフォルダとMarkdown内の相対参照も合わせて変更してください。設定を書き換えるだけで既存データを自動移動する機能はありません。
 
 ## 外部コマンド
@@ -109,16 +136,16 @@ Claude はログイン済みの CLI を使用し、開いている本のフォ�
 
 ### ブラウザ内のターミナル
 
-ノート・カード画面の右側で「チャット／ターミナル」を切り替えられます。「Claudeを起動」で、本のフォルダでPowerShell（`pwsh`、なければWindows PowerShell）を開き、その中で**対話型のClaude Code本体**を起動します。Claudeを終了してもPowerShellは残ります。既存のチャットは上記の読み取り用CLIを使用します。
+ノート・カード画面の右側で「チャット／ターミナル」を切り替えられます。「Claudeを起動」で、本のフォルダでシェルを開き、その中で**対話型のClaude Code本体**を起動します。シェルは、WindowsではPowerShell（`pwsh`、なければWindows PowerShell）、Linuxではbash（`~/.bashrc` を読み込みます）です。Claudeを終了してもシェルは残ります。既存のチャットは上記の読み取り用CLIを使用します。
 
-- 表示は xterm.js 6 と WebGL、Windowsの端末は pywinpty の ConPTY、通信は同じPythonサーバーのWebSocketです。WebGLが利用できないブラウザでは標準の描画に戻ります。
-- 文字はWindows Terminalと同じCascadia Mono（同梱）、日本語はWindows標準のBIZ UDGothicです。
-- このアプリをClaude CodeやVS Codeのターミナルから起動しても、その環境は端末に引き継ぎません。色を消す `NO_COLOR`、親セッションの印（会話の保存が止まる）、VS Codeへの接続設定を外して起動します。
+- 表示は xterm.js 6 と WebGL、端末はWindowsでは pywinpty の ConPTY、LinuxではPython標準の擬似端末（PTY）、通信は同じPythonサーバーのWebSocketです。WebGLが利用できないブラウザでは標準の描画に戻ります。
+- 文字はWindows Terminalと同じCascadia Mono（同梱）、日本語はBIZ UDGothic（Windows標準）です。ない端末では、ブラウザの等幅の日本語フォントで表示します。
+- このアプリをClaude CodeやVS Codeのターミナルから起動しても、その環境は端末に引き継ぎません。色を消す `NO_COLOR`、親セッションの印（会話の保存が止まる）、VS Codeやtmuxへの接続設定を外して起動します。
 - 端末は本ごとに1つです。同じ本のノート・カード画面は同じ端末へ接続します。日本語入力、矢印キー、Ctrl+C、Claudeの権限確認をそのまま操作できます。
 - ページの再読み込み・画面移動・接続切断ではClaudeを終了しません。ブラウザは再接続し、保存した画面と出力の続きから復元します。複数画面の端末サイズは共有し、最後に操作した画面のサイズを使います。
 - 「文脈を入力」は、開いているファイル・選択範囲・現在のカードをClaudeの入力欄へ貼り付けます。確認してEnterで送信してください。
 - Claudeがファイルを編集すると、ノート・カード画面は約2.5秒で変更を読み込みます。画面に未保存の変更がある場合は競合として扱います。
-- 「終了」またはサーバーのCtrl+Cで、このアプリが起動した端末を終了します。サーバーを再起動した後はClaude側の `/resume` で会話を選び直せます。
+- 「終了」またはサーバーのCtrl+C（Linuxでは `systemctl stop` などのSIGTERMも）で、このアプリが起動した端末を終了します。サーバーを再起動した後はClaude側の `/resume` で会話を選び直せます。
 
 ### 開いている場所の書き出し
 
@@ -139,13 +166,14 @@ Claude はログイン済みの CLI を使用し、開いている本のフォ�
 - カード画面は `card` に現在のカードのID・見出し・行範囲を書きます。
 - 最後に操作・表示した画面の内容が残ります。右側のチャット・ターミナルを操作している間は、直前の選択を保ちます。ブラウザを閉じても消えないので、`updated` で新しさを確認してください。
 
-起動するコマンドを変える場合は設定に指定します。コマンドと引数を配列で持ち、設定ファイルからの相対パスも使用できます。指定なし・空の配列なら、PowerShellの中で `integrations.claude` を起動します。
+起動するコマンドを変える場合は設定に指定します。コマンドと引数を配列で持ち、設定ファイルからの相対パスも使用できます。指定なし・空の配列なら、上記のシェルの中で `integrations.claude` を起動します。
 
 ```toml
 [terminal]
 command = []
-# Claudeを起動せず、PowerShellだけを開く場合:
-# command = ["pwsh", "-NoLogo"]
+# Claudeを起動せず、シェルだけを開く場合:
+# command = ["pwsh", "-NoLogo"]   # Windows
+# command = ["bash"]              # Linux
 ```
 
 対話型Claudeのツール・権限はClaude自身の通常の設定に従います。権限の確認は端末に表示されます。別のWindows Terminalで起動済みの端末を自動で共有する機能はありません。Claudeの既存会話を移す場合は、その端末で `/bg` を実行し、ブラウザの端末でClaudeを終了してから `claude attach <id>` を使用します。
@@ -154,7 +182,7 @@ command = []
 
 WASMの代替候補は [ghostty-web](https://github.com/coder/ghostty-web) です。現在はxterm.jsを使用しています。描画部分は `web/terminal.js`、端末管理・通信は `terminal.py` に分けています。
 
-PDF 用のブラウザは、Windows の Chrome・Edge、Scoop、Playwright、Linux の Chromium から検出します。必要なら `chromium` に実行ファイルの絶対パスを指定できます。PDF 用には一時的な独立プロファイルを使用します。
+PDF 用のブラウザは、Windows では Chrome・Edge・Scoop・Playwright、Linux では Chromium・Chrome・Edge・Playwright から検出します。必要なら `chromium` に実行ファイルの絶対パスを指定できます。PDF 用には一時的な独立プロファイルを使用します。
 
 Markdown・図の描画に使う JavaScript は `web/vendor/` に同梱しています。各パッケージのライセンスも同じ場所に置いています。カード画面の日本語WebフォントはGoogle Fontsから読み込み、取得できない場合はローカルの日本語フォントを使います。
 
@@ -164,15 +192,18 @@ Markdown・図の描画に使う JavaScript は `web/vendor/` に同梱してい
 reader/
   app.py           HTTPサーバーとコマンドの入口
   config.toml      利用者の設定
+  config.debian.toml  Debianで常駐させるときの設定
   config.py        設定の読み込み
   storage.py       対象・パス・保存・バックアップ
   books.py         本文の解析・変換
   cards.py         カード・画像・PDF・Anki
   assistant.py     Claude CLI
-  terminal.py      ConPTYのセッション・WebSocket
+  terminal.py      端末（ConPTY / PTY）のセッション・WebSocket
+  terminal.bashrc  Linuxの端末で開くbashの起動ファイル
   web/             4つのHTML、共通JS/CSS、描画ライブラリ
   tests/           設定・保存・画像・出力とブラウザ操作の確認
   scripts/         固定バージョンの端末表示ライブラリの取得
+  deploy/          Debianの配置手順とsystemdユニット
   .state/          キャッシュ・バックアップ・確認結果
 ```
 
@@ -184,8 +215,12 @@ reader/
 python -m unittest discover -s tools/reader/tests -v
 ```
 
-任意のブラウザ確認は `node tools/reader/tests/browser.mjs` です。この作業場所の `playwright-core` とダウンロード済みChromiumを使用します。他の場所では `READER_PLAYWRIGHT_PACKAGE` に Playwright を解決できる `package.json`、`READER_CHROMIUM` にブラウザを指定できます。検証用ファイルは一時フォルダに作り、実際の書籍は表示だけ確認します。スクリーンショットは `.state/verification/` に保存します。
+```bash
+.venv/bin/python -m unittest discover -s tests -v
+```
 
-Windowsでは実際のConPTYを使って日本語、サイズ変更、Ctrl+C、複数接続、再接続、描画の受信確認を検証します。ブラウザ確認はテスト用の対話プログラムを起動し、AIへのリクエストを送りません。起動中のアプリに対して `node tools/reader/tests/claude-smoke.mjs` を実行すると、Claude本体の起動画面だけを確認できます（質問は送信しません）。
+任意のブラウザ確認は `node tools/reader/tests/browser.mjs` です。この作業場所の `playwright-core` と、ダウンロード済みまたはインストール済みのChromiumを使用します。アプリを動かすPythonは `READER_PYTHON` で指定できます。他の場所では `READER_PLAYWRIGHT_PACKAGE` に Playwright を解決できる `package.json`、`READER_CHROMIUM` にブラウザを指定できます。検証用ファイルは一時フォルダに作り、実際の書籍は表示だけ確認します（なければ省略します）。スクリーンショットは `.state/verification/` に保存します。
+
+Windowsでは実際のConPTY、Linuxでは実際のPTYを使って日本語、サイズ変更、Ctrl+C、複数接続、再接続、描画の受信確認を検証します。ブラウザ確認はテスト用の対話プログラムを起動し、AIへのリクエストを送りません。起動中のアプリに対して `node tools/reader/tests/claude-smoke.mjs` を実行すると、Claude本体の起動画面だけを確認できます（質問は送信しません）。
 
 端末用のJavaScript・CSS・フォント（Cascadia Mono、OFL-1.1）・ライセンスは `web/vendor/` に同梱しています。取得スクリプトは `python tools/reader/scripts/vendor_terminal.py` です。npmの固定バージョンとSHA-512を確認して取得し、アプリ利用時のNode・npmインストールは不要です。

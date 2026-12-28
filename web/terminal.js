@@ -1,9 +1,9 @@
 "use strict";
 // Renderer and transport are kept separate: Terminal/FitAddon can be swapped
-// without changing the ConPTY server or its message protocol.
+// without changing the terminal server or its message protocol.
 window.ReaderTerminal = (() => {
   let current;
-  const FONT_FAMILY = '"Cascadia Mono", "BIZ UDGothic", "Consolas", monospace';
+  const FONT_FAMILY = '"Cascadia Mono", "BIZ UDGothic", "Noto Sans Mono CJK JP", "Consolas", monospace';
   class Panel {
     constructor(options) {
       this.options = options;
@@ -28,7 +28,7 @@ window.ReaderTerminal = (() => {
       this.startButton.onclick = () => this.start();
       this.stopButton.onclick = () => this.stop();
       this.contextButton.onclick = () => this.pasteContext();
-      // Same Latin font as Windows Terminal (bundled), then a monospaced Japanese font installed with Windows.
+      // Same Latin font as Windows Terminal (bundled), then a monospaced Japanese font of the viewing device.
       this.term = new Terminal({fontFamily:FONT_FAMILY,
         fontSize:13, scrollback:3000, cursorBlink:true, allowProposedApi:true,
         theme:{background:"#18191c",foreground:"#e7e5de",cursor:"#f3c39c",selectionBackground:"#71523e"}});
@@ -84,7 +84,7 @@ window.ReaderTerminal = (() => {
       this.startButton.disabled=!data.available;
       this.stopButton.disabled=!data.session?.alive;
       this.contextButton.disabled=!data.session?.alive;
-      if(!data.available) this.status("ConPTYを利用するには、WindowsのPythonに依存パッケージをインストールしてください",true);
+      if(!data.available) this.status("ターミナルを利用するには、アプリのPythonに依存パッケージ（requirements.txt）をインストールしてください",true);
       if(data.session) {
         if(this.session?.id!==data.session.id) {
           this.disconnect(); this.session=data.session; this.seq=0; this.term.reset();

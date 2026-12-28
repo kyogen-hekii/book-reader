@@ -8,9 +8,12 @@ import mimetypes
 import os
 import re
 import shutil
+import signal
+import socket
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse, urlencode
 
 import assistant
@@ -18,7 +21,7 @@ import books
 import cards
 import config
 import terminal
-from storage import Conflict, EDITABLE, Store
+from storage import Conflict, EDITABLE, Store, reference_path
 
 
 class Server(ThreadingHTTPServer):
@@ -29,6 +32,11 @@ class Server(ThreadingHTTPServer):
         self.store = store
         self.terminals = terminal.Sessions(store)
         super().__init__(address, Handler)
+
+    def server_bind(self):
+        # HTTPServer would also look up this machine's name, which stalls startup while DNS is unreachable.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def server_close(self):
         self.terminals.close()
@@ -63,6 +71,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def guarded(self, method):
         try:
+            if not self.store.config.local_only and self.trusted_host() is None:
+                return self.respond("この宛先名では接続できません。設定ファイルの server.allowed_hosts に、URL のホスト名を追加してください",
+                                    403, "text/plain; charset=utf-8")
             return method()
         except Conflict as exc:
             return self.respond({"error": "conflict", "mtime": exc.mtime}, 409)
@@ -163,7 +174,7 @@ class Handler(BaseHTTPRequestHandler):
             src = urlparse(q.get("src", ""))
             if src.scheme or src.netloc:
                 raise ValueError("ローカルの参照を指定してください")
-            token = self.store.asset_token(item, document.parent / unquote(src.path))
+            token = self.store.asset_token(item, reference_path(document.parent, src.path))
             _, _, asset = self.store.resolve(token)
             return self.file(asset)
         if route in ("/api/fig", "/api/figinfo"):
@@ -174,15 +185,22 @@ class Handler(BaseHTTPRequestHandler):
             return self.file(result) if isinstance(result, Path) else self.respond(result)
         raise FileNotFoundError("未対応のパスです")
 
-    def same_origin(self):
-        expected_port = self.server.server_port
+    def trusted_host(self):
+        """The Host this request was sent to, or None when it does not name this server."""
         host = urlparse("http://" + self.headers.get("Host", ""))
-        if host.hostname not in ("localhost", "127.0.0.1") or (host.port or 80) != expected_port:
+        if (host.port or 80) != self.server.server_port or not self.store.config.accepts_host(host.hostname):
+            return None
+        return host.hostname
+
+    def same_origin(self):
+        host = self.trusted_host()
+        if host is None:
             return False
         origin = self.headers.get("Origin")
         if origin:
             parsed = urlparse(origin)
-            return parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1") and (parsed.port or 80) == expected_port
+            same_host = parsed.hostname == host or (host in config.LOOPBACK and parsed.hostname in config.LOOPBACK)
+            return parsed.scheme == "http" and same_host and (parsed.port or 80) == self.server.server_port
         return self.headers.get("Sec-Fetch-Site") not in ("cross-site",)
 
     def body(self):
@@ -263,7 +281,7 @@ class Handler(BaseHTTPRequestHandler):
                 if layout not in ("a4", "single"):
                     raise ValueError("レイアウトが不正です")
                 filename = f"pdf/{relative}-{layout}.pdf"
-                url = f"http://127.0.0.1:{self.server.server_port}/cards?" + urlencode({
+                url = f"http://{self.store.config.self_host}:{self.server.server_port}/cards?" + urlencode({
                     "print": request["path"], "layout": layout, "frame": int(bool(request.get("frame")))})
                 cards.print_pdf(url, item.directory("exports") / filename, self.store.config.chromium)
                 stats = {}
@@ -308,7 +326,7 @@ class Handler(BaseHTTPRequestHandler):
             parsed = urlparse(src)
             if parsed.scheme or parsed.netloc or src.startswith(("/", "#")):
                 return src
-            resolved = (source.parent / unquote(parsed.path)).resolve()
+            resolved = reference_path(source.parent, parsed.path)
             relative = Path(os.path.relpath(resolved, destination.parent)).as_posix()
             relative = quote(relative, safe="/._-")
             return relative + ("?" + parsed.query if parsed.query else "") + ("#" + parsed.fragment if parsed.fragment else "")
@@ -379,14 +397,20 @@ def main():
             for item in store.catalog():
                 print(item["id"], item["counts"])
             print("Claude:", shutil.which(cfg.claude) or "未検出")
-            print("ConPTY:", "利用可能" if terminal.available() else "未対応 / 依存パッケージなし")
+            print(f"端末 ({terminal.BACKEND}):", "利用可能" if terminal.available() else "未対応 / 依存パッケージなし")
             print("Chromium:", cards.find_chrome(cfg.chromium) or "未検出")
             return
         if args.command == "convert":
             books.convert(store, args.item, args.only, args.force)
             return
+        # systemd and kill send SIGTERM; stop as Ctrl+C does, closing the terminals.
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
         server = Server((cfg.host, args.port if args.port is not None else cfg.port), store)
-        print(f"読書アプリ: http://localhost:{server.server_port}/", flush=True)
+        local = "localhost" if cfg.self_host == "127.0.0.1" else cfg.self_host
+        print(f"読書アプリ: http://{local}:{server.server_port}/", flush=True)
+        if cfg.host == "0.0.0.0":
+            print(f"他の端末から: http://{socket.gethostname().lower()}:{server.server_port}/"
+                  "（認証はありません。このポートに届く人は端末も操作できます）", flush=True)
         print("Ctrl-C で停止", flush=True)
         try:
             server.serve_forever()

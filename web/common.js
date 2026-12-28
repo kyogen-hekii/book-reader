@@ -20,6 +20,15 @@ window.Reader = (() => {
       if (/^[a-z]+:/i.test(src) || src.startsWith("//")) return src;
       return "/api/asset?" + new URLSearchParams({path, src});
     },
+    // The Clipboard API exists only on HTTPS and localhost, not when another device opens http://<host>:8010/.
+    async copy(text) {
+      if (navigator.clipboard) return navigator.clipboard.writeText(text);
+      const area = document.createElement("textarea");
+      area.value = text; area.readOnly = true; area.style.cssText = "position:fixed;top:0;opacity:0";
+      document.body.append(area); area.select(); area.setSelectionRange(0, text.length);
+      const copied = document.execCommand("copy"); area.remove();
+      if (!copied) throw new Error("このブラウザではコピーできません");
+    },
     async create(kind) {
       if (!api.item) return;
       if (typeof window.flush === "function" && !await window.flush()) return;

@@ -3,7 +3,10 @@ import contextlib
 import io
 import json
 import os
+import signal
+import socket
 import sqlite3
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
@@ -22,7 +25,7 @@ import assistant
 import books
 import cards
 import config
-from storage import Store
+from storage import Store, reference_path
 
 
 class ApplicationTests(unittest.TestCase):
@@ -275,6 +278,24 @@ path = "state"
         converted = (self.item_root / "chapters/03.md").read_text(encoding="utf-8")
         self.assertIn("![図3.1 未抽出の図](#)\n\n> 説明文です。", converted)
 
+    def test_references_written_on_windows_resolve(self):
+        for reference in ("..\\..\\assets\\images\\図%201.png", "../../Assets/images/図%201.PNG"):
+            query = urlencode({"path": self.token, "src": reference, "trim": "0"})
+            for route in ("/api/asset?", "/api/figinfo?"):
+                self.assertEqual(self.request(route + query)[0], 200, reference)
+            url = self.store.asset_url(self.store.item(self.item_id), self.source, reference)
+            self.assertEqual(self.request(url)[0], 200, reference)
+        outside = urlencode({"path": self.token, "src": "..\\..\\..\\..\\config\\settings.toml"})
+        self.assertEqual(self.request("/api/asset?" + outside)[0], 400)
+
+    def test_exact_name_is_preferred_over_other_letter_case(self):
+        (self.root / "A.txt").write_text("upper", encoding="utf-8")
+        (self.root / "a.txt").write_text("lower", encoding="utf-8")
+        if len(list(self.root.glob("*.txt"))) < 2:
+            self.skipTest("Case-insensitive file system")
+        self.assertEqual(reference_path(self.root, "a.txt").read_text(encoding="utf-8"), "lower")
+        self.assertEqual(reference_path(self.root, "A.txt").read_text(encoding="utf-8"), "upper")
+
     def test_child_claude_does_not_inherit_parent_session(self):
         markers = {"CLAUDECODE": "1", "CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDE_CODE_SSE_PORT": "1234"}
         with patch.dict(os.environ, {**markers, "CLAUDE_CODE_GIT_BASH_PATH": "bash.exe"}):
@@ -293,6 +314,106 @@ path = "state"
             errors.close()
         event = {"type": "stream_event", "event": {"delta": {"type": "text_delta", "text": "回答"}}}
         self.assertEqual(assistant.simplify(event), [{"t": "text", "text": "回答"}])
+
+
+class DeploymentTests(unittest.TestCase):
+    """Serving other devices, and running as a service."""
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="reader-deploy-")
+        self.root = Path(self.temporary.name)
+        (self.root / "library/本/notes").mkdir(parents=True)
+        (self.root / "library/本/notes/01.md").write_text("# ノート\n", encoding="utf-8")
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def config(self, server=""):
+        path = self.root / "config.toml"
+        path.write_text(f'[server]\nport = 0\n{server}\n[[libraries]]\nid = "books"\npath = "library"\n'
+                        '[runtime]\npath = "state"\n', encoding="utf-8")
+        return path
+
+    def test_only_loopback_is_served_unless_configured(self):
+        cfg = config.load(self.config())
+        self.assertEqual(cfg.host, "127.0.0.1")
+        self.assertTrue(cfg.accepts_host("localhost"))
+        for name in ("192.168.1.5", socket.gethostname(), "example.com", "", None):
+            self.assertFalse(cfg.accepts_host(name), name)
+        for server in ('host = "example.com"', 'host = "::"', 'host = ""', 'allowed_hosts = "name"',
+                       'allowed_hosts = ["http://name:8010/"]'):
+            with self.assertRaises(ValueError, msg=server):
+                config.load(self.config(server))
+
+    def test_other_devices_reach_known_names_only(self):
+        cfg = config.load(self.config('host = "0.0.0.0"\nallowed_hosts = ["Reader.example.ts.net"]'))
+        server = app.Server(("127.0.0.1", 0), Store(cfg))  # The checks follow cfg.host; do not expose the test.
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        port = server.server_port
+
+        def request(host, route="/api/items", payload=None, **headers):
+            req = Request(f"http://127.0.0.1:{port}{route}", data=None if payload is None else json.dumps(payload).encode(),
+                          headers={"Host": host, "Content-Type": "application/json", **headers})
+            try:
+                response = urlopen(req, timeout=10)
+            except HTTPError as exc:
+                response = exc
+            with response:
+                return response.status
+
+        try:
+            machine = socket.gethostname().lower()
+            hosts = ["localhost", "100.64.0.7", "192.168.1.5", machine, machine.upper(), "reader.example.ts.net"]
+            payload = {"view": "notes", "path": "books/本/notes/01.md"}
+            for host in hosts:
+                address = f"{host}:{port}"
+                self.assertEqual(request(address, "/"), 200, host)
+                self.assertEqual(request(address, "/api/focus", payload, Origin=f"http://{host.lower()}:{port}"), 200, host)
+                for origin in ("http://evil.example", f"http://evil.example:{port}", f"http://{host}:{port + 1}", "null"):
+                    self.assertEqual(request(address, "/api/focus", payload, Origin=origin), 403, (host, origin))
+            for address in (f"evil.example:{port}", f"100.64.0.7:{port + 1}", f"x{machine}:{port}"):
+                self.assertEqual(request(address), 403, address)
+                self.assertEqual(request(address, "/api/focus", payload, Origin="http://" + address), 403, address)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+    def test_pdf_page_is_opened_at_an_address_the_server_listens_on(self):
+        for host, expected in (("localhost", "127.0.0.1"), ("0.0.0.0", "127.0.0.1"), ("192.168.1.5", "192.168.1.5")):
+            self.assertEqual(config.load(self.config(f'host = "{host}"')).self_host, expected)
+
+    def test_debian_configuration(self):
+        cfg = config.load(config.APP_DIR / "config.debian.toml")
+        self.assertEqual((cfg.host, cfg.port), ("0.0.0.0", 8010))
+        if os.name != "nt":
+            self.assertEqual([(lib.id, str(lib.path)) for lib in cfg.libraries], [("books", "/srv/data/book-reader/books")])
+        original = config.load(config.APP_DIR / "config.toml")
+        self.assertEqual((cfg.folders, cfg.overrides), (original.folders, original.overrides))
+
+    @unittest.skipIf(os.name == "nt", "Linux install locations")
+    def test_chromium_is_found_outside_path(self):
+        browser = self.root / "home/.cache/ms-playwright/chromium-1200/chrome-linux/chrome"
+        browser.parent.mkdir(parents=True)
+        browser.touch()
+        with patch.dict(os.environ, {"PATH": "", "HOME": str(self.root / "home"), "CARD_CHROME": ""}):
+            self.assertIn(browser, cards._linux_browsers())
+            with patch("cards._linux_browsers", return_value=[self.root / "missing", browser]):
+                self.assertEqual(cards.find_chrome(), str(browser))
+
+    @unittest.skipIf(os.name == "nt", "Windows does not deliver SIGTERM")
+    def test_sigterm_stops_the_server_cleanly(self):
+        process = subprocess.Popen([sys.executable, str(config.APP_DIR / "app.py"), "--config", str(self.config())],
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
+        try:
+            self.assertIn("http://localhost:", process.stdout.readline())
+            process.stdout.readline()
+            process.send_signal(signal.SIGTERM)
+            output, _ = process.communicate(timeout=10)
+        finally:
+            process.kill()
+            process.wait()
+        self.assertEqual((process.returncode, output.strip()), (0, "停止しました"))
 
 
 if __name__ == "__main__":

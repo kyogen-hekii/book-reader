@@ -9,11 +9,13 @@ import {fileURLToPath} from "node:url";
 import {verifyTerminals} from "./browser-terminal.mjs";
 import {verifyCardNotes} from "./browser-card-notes.mjs";
 import {verifyHTML} from "./browser-html.mjs";
+import {findChromium} from "./find-chromium.mjs";
 
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const workspace = path.resolve(appDir, "../..");
 const require = createRequire(process.env.READER_PLAYWRIGHT_PACKAGE || path.join(workspace, ".agents/skills/study99-daily-archive/scripts/package.json"));
 const {chromium} = require("playwright-core");
+const python = process.env.READER_PYTHON || (process.platform === "win32" ? "python" : "python3");
 const temporary = await fs.mkdtemp(path.join(os.tmpdir(), "reader-browser-"));
 const root = path.join(temporary, "library/検証用");
 for (const folder of ["text", "study/memos", "study/cards", "assets/images", "output"]) {
@@ -28,8 +30,8 @@ await fs.writeFile(path.join(root, "study/cards/01.md"), "---\ntitle: 動作確�
 await fs.mkdir(path.join(temporary, "library/空の本"));
 const configPath = path.join(temporary, "config.toml");
 await fs.writeFile(configPath, `[server]\nport = 0\n[[libraries]]\nid = "fixture"\npath = "library"\n[[libraries]]\nid = "books"\npath = "${path.join(workspace,"books").replaceAll("\\","/")}"\n[folders]\nbody = "text"\nnotes = "study/memos"\ncards = "study/cards"\nfigures = "assets/images"\nexports = "output"\n[overrides."books/UMLモデリング基本レッスン"]\nbody = "book"\nnotes = "notes"\ncards = "cards"\nfigures = "figures"\n[runtime]\npath = "state"\n`);
-await fs.appendFile(configPath,'\n[terminal]\ncommand = '+JSON.stringify([process.env.READER_PYTHON||"python","-u",path.join(appDir,"tests/terminal_fixture.py").replaceAll("\\","/"),"study/memos/01.md"])+"\n");
-const child = spawn(process.env.READER_PYTHON || "python", [path.join(appDir,"app.py"),"--config",configPath], {cwd:temporary,windowsHide:true});
+await fs.appendFile(configPath,'\n[terminal]\ncommand = '+JSON.stringify([python,"-u",path.join(appDir,"tests/terminal_fixture.py").replaceAll("\\","/"),"study/memos/01.md"])+"\n");
+const child = spawn(python, [path.join(appDir,"app.py"),"--config",configPath], {cwd:temporary,windowsHide:true});
 let browser;
 const errors=[];
 let base;
@@ -40,17 +42,7 @@ try {
     child.stdout.on("data",chunk=>{const found=chunk.toString().match(/http:\/\/localhost:(\d+)\//);if(found){clearTimeout(timeout);resolve("http://127.0.0.1:"+found[1]);}});
     child.stderr.on("data",chunk=>process.stderr.write(chunk));
   });
-  const browserArgs = {headless:true};
-  if (process.env.READER_CHROMIUM) browserArgs.executablePath = process.env.READER_CHROMIUM;
-  else {
-    const cache = path.join(process.env.LOCALAPPDATA || "", "ms-playwright");
-    const dirs = (await fs.readdir(cache)).filter(name=>/^chromium-/.test(name)).sort().reverse();
-    for (const dir of dirs) {
-      const candidate = path.join(cache,dir,"chrome-win64/chrome.exe");
-      try {await fs.access(candidate); browserArgs.executablePath=candidate;break;} catch {}
-    }
-  }
-  browser = await chromium.launch(browserArgs);
+  browser = await chromium.launch({headless:true,executablePath:await findChromium()});
   const context = await browser.newContext({viewport:{width:1600,height:1000}});
   const page = await context.newPage();
   page.on("pageerror",error=>errors.push(String(error)));
@@ -86,7 +78,7 @@ try {
   assert.match(await fs.readFile(path.join(root,"study/cards/01.md"),"utf8"),/ブラウザで編集後/);
   await page.locator("#addFig").click();
   await page.locator("#pickGrid figure").first().waitFor();
-  assert.equal(await page.locator("#pickGrid img").first().evaluate(img=>img.complete && img.naturalWidth>0),true);
+  await page.waitForFunction(()=>{const img=document.querySelector("#pickGrid img");return img.complete && img.naturalWidth>0;});
   await page.locator("#pickGrid figure").first().click();
   await page.waitForFunction(()=>document.querySelector("#status").textContent==="保存済み");
   assert.match(await fs.readFile(path.join(root,"study/cards/01.md"),"utf8"),/\.\.\/\.\.\/assets\/images\/sample\.png/);
@@ -125,17 +117,18 @@ try {
   const pdf=await pdfResponse.json();
   const download=await context.request.get(base+"/files/"+pdf.file.split("/").map(encodeURIComponent).join("/"));
   const pdfBytes=await download.body(); assert.equal(pdfBytes.subarray(0,5).toString(),"%PDF-"); assert(pdfBytes.length>2000);
-  console.log("PDF: rendered print page and actual Windows Chromium export OK",pdfBytes.length,"bytes");
+  console.log("PDF: rendered print page and actual Chromium export OK",pdfBytes.length,"bytes");
 
   await verifyHTML({page,context,base,shots,item});
-  for (const view of ["viewer","notes","cards"]) {
-    await page.goto(base+"/"+view+"?item="+encodeURIComponent("books/UMLモデリング基本レッスン"),{waitUntil:"domcontentloaded"});
+  const realBook="books/UMLモデリング基本レッスン", hasRealBook=catalog.items.some(item=>item.id===realBook);
+  for (const view of hasRealBook ? ["viewer","notes","cards"] : []) {
+    await page.goto(base+"/"+view+"?item="+encodeURIComponent(realBook),{waitUntil:"domcontentloaded"});
     await page.locator(".reader-nav").waitFor();
     await page.waitForFunction(v=>v==="viewer"?document.querySelector("#content .blk"):v==="notes"?document.querySelector("#doc .blk"):document.querySelector("#src").value.length>0,view);
     await page.screenshot({path:path.join(shots,view+".png")});
   }
   assert.deepEqual(errors,[]);
-  console.log("Real UML book: all views OK; no browser errors");
+  console.log(hasRealBook ? "Real UML book: all views OK; no browser errors" : "Real UML book: not on this machine, skipped; no browser errors");
 } catch(error) {
   console.error("Browser verification failed:",error);
   throw error;

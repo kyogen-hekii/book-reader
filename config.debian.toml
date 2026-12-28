@@ -1,0 +1,36 @@
+# Debian 13 で常駐させるときの設定。deploy/README-debian.md の手順で使う。
+# 相対パスはこのファイルの場所が基準。
+[server]
+host = "0.0.0.0" # Tailscale と自宅 LAN の両方で待ち受ける。認証はないので、届く範囲に注意する。
+port = 8010
+# IP アドレスと、このマシンのホスト名（<ホスト名>、<ホスト名>.local）は指定しなくても使える。
+# それ以外の名前で開くときに追加する。例: Tailscale のフルネーム
+# allowed_hosts = ["macbook-12.example.ts.net"]
+
+[[libraries]]
+id = "books" # カードやブラウザの保存内容が参照するので、Windows 側の設定と同じ id にする。
+path = "/srv/data/book-reader/books"
+
+[folders]
+body = "book"
+notes = "notes"
+cards = "cards"
+figures = "figures"
+originals = "original"
+exports = "exports"
+
+# config.toml と同じ、本ごとの例外
+[overrides."books/出張_考えるエンジンオンライン"]
+figures = "assets"
+
+[integrations]
+claude = "claude"
+chromium = "" # 空なら PATH と標準の場所（/usr/bin/chromium など）から探す。
+
+[runtime]
+path = ".state"
+
+[terminal]
+# 空なら、選んだ本のフォルダで bash を開き、その中で integrations.claude を起動する。
+# Claude を使わず bash だけを開く場合: command = ["bash"]
+command = []

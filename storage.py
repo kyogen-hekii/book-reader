@@ -15,6 +15,31 @@ EDITABLE = ("body", "notes", "cards")
 IMAGES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"}
 
 
+def reference_path(base: Path, reference: str) -> Path:
+    """File that a relative reference in Markdown points to.
+
+    Windows accepts either separator and any letter case. References written there
+    keep working on Linux, where the exact name is preferred when it exists.
+    """
+    path = (base / unquote(reference).replace("\\", "/")).resolve()
+    if os.name == "nt" or os.path.exists(path):
+        return path
+    found = Path(path.anchor)
+    for part in path.parts[1:]:
+        entry = found / part
+        if not os.path.exists(entry):
+            try:
+                names = sorted(os.listdir(found))
+            except OSError:
+                return path
+            name = next((name for name in names if name.casefold() == part.casefold()), None)
+            if name is None:
+                return path
+            entry = found / name
+        found = entry
+    return found.resolve()
+
+
 class Conflict(Exception):
     def __init__(self, mtime):
         self.mtime = mtime
@@ -172,7 +197,7 @@ class Store:
         parsed = urlsplit(src)
         if parsed.scheme or src.startswith("//") or src.startswith("#"):
             return src
-        path = (base.parent / unquote(parsed.path)).resolve()
+        path = reference_path(base.parent, parsed.path)
         return self.file_url(self.asset_token(item, path))
 
     def document(self, token: str, template=None) -> dict:

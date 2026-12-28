@@ -29,7 +29,7 @@ export async function verifyTerminals({page,context,base,root,shots,item}) {
   await page.evaluate(()=>ReaderTerminal.current.socket.close());
   await page.waitForFunction(()=>ReaderTerminal.current.socket?.readyState===WebSocket.OPEN);
   await input("再接続"); await waitText("ECHO: 再接続");
-  console.log("Terminal: real ConPTY, Japanese input, refresh, and socket reconnect OK");
+  console.log("Terminal: real console, Japanese input, refresh, and socket reconnect OK");
 
   const peer=await context.newPage();
   try {

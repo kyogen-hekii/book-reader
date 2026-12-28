@@ -79,7 +79,7 @@ def find_figure_image(fig_no: str, figure_dir: Path, nth: int = 0,
         return [int(part) if part.isdigit() else part
                 for part in re.split(r"(\d+)", path.name)]
 
-    hits = [p for p in sorted(figure_dir.glob("*.png"), key=natural_key)
+    hits = [p for p in sorted(figure_dir.glob("*.[pP][nN][gG]"), key=natural_key)
             if (not chapter_prefix or p.name.startswith(f"{chapter_prefix}_"))
             and re.search(rf"(?:^|_){re.escape(fig_no)}(?:_|\.png$)", p.name)]
     if caption:
@@ -408,7 +408,7 @@ def _quote(v: str) -> str:
 def load_book(md_dir: Path, title: str = "", asset_url=None) -> dict:
     """Keep Markdown image references intact; provide a separate display URL."""
     chapters = []
-    for p in sorted(md_dir.rglob("*.md")):
+    for p in sorted(md_dir.rglob("*.[mM][dD]")):
         if any(part.startswith(".") for part in p.relative_to(md_dir).parts):
             continue
         if not p.resolve().is_relative_to(md_dir.resolve()):
@@ -437,7 +437,7 @@ def convert(store, item_id: str, only: str = "", force: bool = False):
     item = store.item(item_id)
     original = item.directory("originals")
     body = item.directory("body")
-    sources = sorted(original.rglob("*.txt"))
+    sources = sorted(original.rglob("*.[tT][xX][tT]"))
     sources = [p for p in sources if p.resolve().is_relative_to(original)
                and not any(x.startswith(".") for x in p.relative_to(original).parts)
                and (not only or only in p.name)]

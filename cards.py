@@ -23,6 +23,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from PIL import Image, ImageFilter, ImageOps
 
+from storage import IMAGES, reference_path
+
 SOURCE_DPI = 300
 
 
@@ -37,7 +39,7 @@ def resolve_figure(params: dict, store) -> Path | None:
         parsed = urlparse(src)
         if parsed.scheme or parsed.netloc or src.startswith("/"):
             return None
-        token = store.asset_token(item, document.parent / unquote(parsed.path))
+        token = store.asset_token(item, reference_path(document.parent, parsed.path))
     else:
         token = src
     _, _, p = store.resolve(token)
@@ -169,13 +171,12 @@ def fig_from_url(url: str, store) -> Path | None:
         src = urlparse(query.get("src", [""])[0])
         if src.scheme or src.netloc:
             return None
-        token = store.asset_token(item, document.parent / unquote(src.path))
+        token = store.asset_token(item, reference_path(document.parent, src.path))
     elif u.path.startswith("/files/"):
         token = unquote(u.path[len("/files/"):])
     else:
         return None
     _, _, asset = store.resolve(token)
-    from storage import IMAGES
     return asset if asset.is_file() and asset.suffix.lower() in IMAGES else None
 
 
@@ -187,10 +188,16 @@ def find_chrome(configured: str = "") -> str | None:
         if not found:
             raise ValueError("設定した Chromium が見つかりません")
         return found
-    for name in ("chrome", "msedge", "chromium", "chromium-browser", "google-chrome"):
+    for name in ("chrome", "msedge", "chromium", "chromium-browser", "google-chrome",
+                 "google-chrome-stable", "microsoft-edge", "microsoft-edge-stable"):
         found = shutil.which(name)
         if found:
             return found
+    candidates = _windows_browsers() if os.name == "nt" else _linux_browsers()
+    return next((str(p) for p in candidates if p.is_file()), None)
+
+
+def _windows_browsers() -> list[Path]:
     candidates = []
     for var in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
         base = Path(os.environ.get(var, "/nonexistent"))
@@ -205,9 +212,15 @@ def find_chrome(configured: str = "") -> str | None:
                            scoop / "apps" / app / "current" / "msedge.exe"]
     for base in (Path(os.environ.get("LOCALAPPDATA", "/nonexistent")) / "ms-playwright",
                  Path.home() / ".cache/ms-playwright"):
-        for pattern in ("chromium-*/chrome-win*/chrome.exe", "chromium-*/chrome-linux*/chrome"):
-            candidates += sorted(base.glob(pattern), reverse=True)
-    return next((str(p) for p in candidates if p.is_file()), None)
+        candidates += sorted(base.glob("chromium-*/chrome-win*/chrome.exe"), reverse=True)
+    return candidates
+
+
+def _linux_browsers() -> list[Path]:
+    """Usual install locations; a service's PATH may leave them out."""
+    return [Path("/usr/bin/chromium"), Path("/usr/bin/google-chrome-stable"), Path("/opt/google/chrome/chrome"),
+            Path("/usr/bin/microsoft-edge-stable"), Path("/snap/bin/chromium"),
+            *sorted((Path.home() / ".cache/ms-playwright").glob("chromium-*/chrome-linux*/chrome"), reverse=True)]
 
 
 def print_pdf(url: str, out: Path, configured: str = "") -> Path:
