@@ -1,0 +1,1295 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>カードエディタ</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>▤</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&display=block" rel="stylesheet">
+<script src="/assets/vendor/markdown-it.min.js"></script>
+<script src="/assets/vendor/graphre.js"></script>
+<script src="/assets/vendor/nomnoml.js"></script>
+<link rel="stylesheet" href="/assets/vendor/xterm.css">
+<link rel="stylesheet" href="/assets/terminal.css">
+<script src="/assets/vendor/xterm.js"></script>
+<script src="/assets/vendor/xterm-fit.js"></script>
+<script src="/assets/vendor/xterm-webgl.js"></script>
+<script src="/assets/vendor/xterm-serialize.js"></script>
+<script src="/assets/terminal.js"></script>
+<style>
+:root{
+  --bg:#f6f5f2; --panel:#efede8; --panel2:#e6e3dc; --ink:#1f1d1a; --muted:#716b62; --line:#dcd8ce;
+  --accent:#c2613c; --accent-ink:#fff; --sel:rgba(194,97,60,.10); --hover:rgba(0,0,0,.04);
+  --ok:#2f7d3b; --warn:#b07a12; --bad:#c0392b; --field:#fff; --shadow:0 8px 28px rgba(0,0,0,.16);
+  --del:#fbe3df; --del-ink:#9b2c1d;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#1b1a18; --panel:#23221f; --panel2:#2c2a27; --ink:#e8e4dc; --muted:#9b958b; --line:#3a3733;
+    --accent:#e0896a; --accent-ink:#1b1a18; --sel:rgba(224,137,106,.14); --hover:rgba(255,255,255,.05);
+    --ok:#7fcf8a; --warn:#e6b85c; --bad:#ff8a7a; --field:#1f1e1b; --shadow:0 8px 28px rgba(0,0,0,.5);
+    --del:#4a2620; --del-ink:#ffb4a6;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#1b1a18; --panel:#23221f; --panel2:#2c2a27; --ink:#e8e4dc; --muted:#9b958b; --line:#3a3733;
+  --accent:#e0896a; --accent-ink:#1b1a18; --sel:rgba(224,137,106,.14); --hover:rgba(255,255,255,.05);
+  --ok:#7fcf8a; --warn:#e6b85c; --bad:#ff8a7a; --field:#1f1e1b; --shadow:0 8px 28px rgba(0,0,0,.5);
+  --del:#4a2620; --del-ink:#ffb4a6;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.55 "Hiragino Sans","Noto Sans JP","Yu Gothic UI","Meiryo",system-ui,sans-serif;
+  display:grid;grid-template-rows:auto 1fr;overflow:hidden}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+.sp{flex:1}
+kbd{font:11px ui-monospace,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 4px;background:var(--panel)}
+
+/* ---------- header ---------- */
+header{display:flex;align-items:center;gap:8px;padding:6px 12px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
+header select{background:var(--field);border:1px solid var(--line);border-radius:6px;padding:3px 6px;max-width:320px}
+.b{background:var(--field);border:1px solid var(--line);border-radius:6px;padding:3px 10px;white-space:nowrap}
+.b:hover{border-color:var(--muted)}
+.b.pri{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.b.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
+.seg button{background:var(--field);border:0;padding:3px 10px;font-size:13px}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:var(--ink);color:var(--bg)}
+.grp{display:flex;align-items:center;gap:4px}
+.lbl{font-size:12px;color:var(--muted)}
+#status{font-size:12px;color:var(--muted);white-space:nowrap}
+#status::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#6aa56f;margin-right:5px;vertical-align:1px}
+#status.dirty::before{background:#d8a13a}
+#status.err::before{background:#d0503c}
+a.lnk{color:var(--muted);font-size:12px}
+
+/* ---------- layout ---------- */
+#app{display:grid;grid-template-columns:230px minmax(0,1fr) minmax(0,1.15fr) var(--aiw,0px);min-height:0}
+body.ai #app{--aiw:360px}
+#list{overflow:auto;border-right:1px solid var(--line);background:var(--panel);padding:10px 8px 60px}
+.it{position:relative;margin:0 auto 10px;border-radius:6px;padding:6px;cursor:pointer;border:1px solid transparent}
+.it:hover{background:var(--hover)}
+.it.on{background:var(--sel);border-color:var(--accent)}
+.it .nm{font-size:12px;margin:0 0 4px;display:flex;gap:6px;align-items:center}
+.it .nm span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.it .nm i{font-style:normal;font-size:11px}
+.it .del{visibility:hidden;border:0;background:none;color:var(--muted);padding:0 3px}
+.it:hover .del{visibility:visible}
+.it .del:hover{color:var(--bad)}
+.thumb{position:relative;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.25);background:#fff;margin:0 auto}
+.thumb .card{position:absolute;left:0;top:0;transform-origin:0 0}
+#list .empty{color:var(--muted);font-size:13px;padding:10px}
+
+#edit{display:grid;grid-template-rows:auto 1fr auto;min-height:0;border-right:1px solid var(--line)}
+.ehead{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted)}
+#src{border:0;outline:none;resize:none;background:var(--bg);color:var(--ink);padding:14px 16px;min-height:0;
+  font:13.5px/1.75 ui-monospace,"Cascadia Mono","BIZ UDGothic",monospace;white-space:pre-wrap;overflow-wrap:break-word}
+#figs{border-top:1px solid var(--line);background:var(--panel);max-height:42vh;overflow:auto}
+#figs:empty{display:none}
+.fg{display:grid;grid-template-columns:72px 1fr;gap:4px 10px;padding:8px 10px;border-bottom:1px solid var(--line);align-items:center}
+.fg img.tn{grid-row:span 3;width:72px;height:56px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:4px}
+.fg .fn{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fg .fn b{font-weight:600}
+.fg .ctl{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:12px}
+.fg .ctl select,.fg .ctl input[type=number]{background:var(--field);border:1px solid var(--line);border-radius:5px;padding:1px 4px;font-size:12px}
+.fg .ctl input[type=range]{width:90px;vertical-align:middle}
+.fg .ctl .b{padding:1px 8px;font-size:12px}
+.fg .ro{font-size:11.5px}
+
+#pvw{display:grid;grid-template-rows:auto 1fr auto;min-height:0;background:var(--panel2)}
+.ptools{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted);background:var(--panel)}
+#stage{overflow:auto;display:grid;place-items:center;padding:20px;min-height:0}
+#stageIn{position:relative;box-shadow:var(--shadow)}
+#stageIn .card{position:absolute;left:0;top:0;transform-origin:0 0}
+#meter{padding:7px 12px;border-top:1px solid var(--line);background:var(--panel);font-size:12.5px;display:flex;flex-wrap:wrap;gap:4px 14px;min-height:34px}
+.ok{color:var(--ok)} .warn{color:var(--warn)} .bad{color:var(--bad);font-weight:600}
+
+/* ---------- カード本体（印刷と同じ見た目。ここだけは常に白地に黒） ---------- */
+.card{background:#fff;color:#111;overflow:hidden;position:relative;font-family:"BIZ UDPGothic",sans-serif;
+  -webkit-print-color-adjust:exact;print-color-adjust:exact;font-kerning:normal}
+.card .ci{position:absolute;inset:var(--m,5mm);display:flex;flex-direction:column}
+.card .ct{font-weight:700;font-size:var(--tfs,11pt);line-height:1.3;padding-bottom:.8mm;border-bottom:.35mm solid #111;margin-bottom:1.6mm;flex:none}
+.card .cb{flex:1;min-height:0;overflow:hidden;line-height:1.42;font-size:8pt}
+.card .cb.cols2{column-count:2;column-gap:3.5mm;column-fill:auto}
+.card .cf{flex:none;display:flex;justify-content:space-between;gap:2mm;font-size:5pt;color:#777;margin-top:1mm;white-space:nowrap;overflow:hidden}
+.card .cb > :first-child{margin-top:0}
+.card .cb > :last-child{margin-bottom:0}
+.card p{margin:0 0 .45em}
+.card h1,.card h2,.card h3,.card h4{font-size:1.06em;margin:.55em 0 .2em;line-height:1.3}
+.card h1::before,.card h2::before,.card h3::before,.card h4::before{content:"■ ";font-size:.8em}
+.card .cb h1,.card .cb h2,.card .cb h3,.card .cb h4{clear:both}
+.card .cb .card-directive{height:0;margin:0;padding:0;border:0;font-size:0;line-height:0}
+.card .cb .card-directive.card-clear{clear:both}
+.card ul,.card ol{margin:0 0 .45em;padding-left:1.15em}
+.card li{margin:0}
+.card li > p{margin:0}
+.card blockquote{margin:0 0 .45em;padding-left:.7em;border-left:.4mm solid #bbb;color:#555;font-size:.92em}
+.card code{font-family:"BIZ UDGothic",ui-monospace,monospace;font-size:.92em;background:#f0f0f0;padding:0 .2em;border-radius:.5mm}
+.card pre{background:#f4f4f4;padding:1mm 1.5mm;border-radius:1mm;font-size:.85em;line-height:1.3;margin:0 0 .45em;white-space:pre-wrap}
+.card table{border-collapse:collapse;margin:0 0 .45em;font-size:.92em}
+.card th,.card td{border:.2mm solid #999;padding:.2mm 1mm}
+.card strong{font-weight:700}
+.card .cz{font-weight:700;text-decoration:underline;text-decoration-thickness:.3mm;text-underline-offset:.6mm}
+.card img{display:block;margin:.4mm auto 1.2mm;max-width:100%;height:auto;image-rendering:auto}
+.card img.fl-right{float:right;margin:0 0 1mm 2mm}
+.card img.fl-left{float:left;margin:0 2mm 1mm 0}
+.card .nm{margin:.4mm 0 1.2mm;text-align:center;break-inside:avoid}
+.card .nm svg{max-width:100%;height:auto;display:inline-block}
+.card .nmerr{color:#c0392b;font-size:6pt;white-space:pre-wrap;border:.2mm dashed #c0392b;padding:1mm}
+.card.over .cb{box-shadow:inset 0 -3mm 2mm -2mm rgba(192,57,43,.55)}
+
+/* ---------- Claude ---------- */
+#ai{display:none;border-left:1px solid var(--line);background:var(--panel);grid-template-rows:auto 1fr auto;grid-template-columns:minmax(0,1fr);min-height:0}
+body.ai #ai{display:grid}
+.aihead{display:flex;align-items:center;gap:6px;padding:7px 10px;border-bottom:1px solid var(--line)}
+.aihead select{font-size:12px;background:var(--field);border:1px solid var(--line);border-radius:5px}
+#log{overflow:auto;padding:10px 12px;font-size:13.5px;min-height:0}
+#log:empty::before{content:"いま開いているカードについて頼めます。置換案はカードの見た目でプレビューされ、「適用」で差し替わります。";color:var(--muted);font-size:12.5px;display:block;line-height:1.8}
+.m{margin:0 0 12px}
+.m.u{background:var(--field);border:1px solid var(--line);border-radius:10px;padding:5px 9px;margin-left:20px;white-space:pre-wrap}
+.m .tl{font-size:11px;color:var(--muted);font-family:ui-monospace,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.m .body{line-height:1.75}
+.m .body p{margin:.4em 0}
+.m .body pre{background:var(--field);padding:6px 8px;border-radius:6px;overflow:auto;font-size:12px}
+.m .err{color:var(--bad);font-size:12px;white-space:pre-wrap}
+.typing::after{content:"▍";animation:blink 1s steps(1) infinite;color:var(--accent)}
+@keyframes blink{50%{opacity:0}}
+.prop{border:1px solid var(--line);border-radius:8px;background:var(--field);margin:.5em 0;overflow:hidden}
+.prop .ph{font-size:11px;color:var(--muted);padding:4px 10px;border-bottom:1px solid var(--line)}
+.prop .pv{padding:10px;display:grid;place-items:center;background:var(--panel2)}
+.prop .pa{display:flex;gap:6px;padding:6px 10px;border-top:1px solid var(--line);align-items:center;font-size:12px}
+.prop .pa .b{font-size:12px;padding:1px 10px}
+.composer{border-top:1px solid var(--line);padding:8px 10px 10px}
+.quick{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px}
+.quick button{font-size:12px;border:1px solid var(--line);background:var(--field);border-radius:14px;padding:1px 9px}
+.quick button:hover{border-color:var(--accent)}
+.qrow{display:flex;gap:6px;align-items:flex-end}
+#q{flex:1;resize:none;border:1px solid var(--line);border-radius:8px;background:var(--field);padding:6px 9px;font-size:13.5px;outline:none;max-height:30vh}
+#q:focus{border-color:var(--accent)}
+
+/* ---------- ダイアログ ---------- */
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;place-items:center;z-index:40}
+.modal.on{display:grid}
+.dlg{background:var(--panel);border-radius:10px;box-shadow:var(--shadow);width:min(1100px,94vw);max-height:90vh;display:grid;grid-template-rows:auto 1fr auto;overflow:hidden}
+.dlg .dh{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line)}
+.dlg .dh input{flex:1;background:var(--field);border:1px solid var(--line);border-radius:6px;padding:4px 8px}
+.dlg .df{display:flex;gap:8px;justify-content:flex-end;padding:8px 12px;border-top:1px solid var(--line);align-items:center}
+#pickGrid{overflow:auto;padding:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
+#pickGrid figure{margin:0;border:1px solid var(--line);border-radius:6px;background:#fff;cursor:pointer;overflow:hidden}
+#pickGrid figure:hover{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+#pickGrid img{width:100%;height:110px;object-fit:contain;display:block;background:#fff}
+#pickGrid figcaption{font-size:11px;color:#333;padding:3px 6px;border-top:1px solid #eee;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#cropWrap{position:relative;overflow:auto;padding:12px;display:grid;place-items:center;background:var(--panel2)}
+#cropBox{position:relative;user-select:none;cursor:crosshair;line-height:0}
+#cropBox img{max-width:100%;max-height:70vh;display:block;background:#fff}
+#cropRect{position:absolute;border:2px solid var(--accent);background:rgba(194,97,60,.12);box-shadow:0 0 0 9999px rgba(0,0,0,.35);pointer-events:none}
+
+#toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:7px 14px;border-radius:8px;
+  font-size:13px;box-shadow:var(--shadow);display:none;z-index:50;align-items:center;gap:10px;max-width:80vw}
+#toast button{background:none;border:1px solid currentColor;color:inherit;border-radius:5px;padding:0 8px;font-size:12px}
+#toast a{color:inherit}
+
+/* ---------- 印刷ページ ---------- */
+body.print{display:block;overflow:visible;background:#888}
+body.print > :not(#sheets){display:none !important}
+#sheets{display:none}
+body.print #sheets{display:block}
+.sheet{position:relative;background:#fff;margin:0 auto 8mm;overflow:hidden;break-after:page}
+.sheet .slot{position:absolute;display:grid;place-items:center}
+.sheet .cut{position:absolute;background:#c8c8c8}
+.sheet .card.framed{outline:.1mm solid #b0b0b0}
+@media print{
+  body.print{background:#fff}
+  .sheet{margin:0;box-shadow:none}
+  .card.over .cb{box-shadow:none}
+}
+</style>
+<link rel="stylesheet" href="/assets/common.css">
+<script src="/assets/common.js"></script>
+<script src="/assets/vendor/purify.min.js"></script>
+<script src="/assets/html.js"></script>
+<link rel="stylesheet" href="/assets/card-notes.css">
+<script src="/assets/card-notes.js"></script>
+</head>
+<body>
+<header>
+  <select id="file" title="カードファイル"></select>
+  <span id="status">—</span>
+  <span class="grp"><span class="lbl">サイズ</span>
+    <span class="seg" id="sizeSeg"><button data-v="A6">A6</button><button data-v="hagaki">はがき</button></span></span>
+  <span class="seg" id="orientSeg"><button data-v="portrait">縦</button><button data-v="landscape">横</button></span>
+  <button class="b" id="addCard" title="カードを足す (Ctrl+Enter)">＋ カード</button>
+  <button class="b" id="addFig">図を挿入</button>
+  <span class="sp"></span>
+  <span class="grp">
+    <select id="layout" title="面付け">
+      <option value="a4">A4 に 4 面</option><option value="single">1 枚ずつ（用紙＝カード）</option>
+    </select>
+    <label class="lbl"><input type="checkbox" id="frame" checked> 枠線</label>
+    <button class="b" id="printBtn" title="ブラウザで印刷（倍率100%・余白なし）">印刷</button>
+    <button class="b" id="pdfBtn">PDF</button>
+  </span>
+  <button class="b" id="ankiBtn" title="Anki 用の .apkg を書き出す">Anki</button>
+  <button class="b" id="notesBtn" aria-controls="side" aria-pressed="false">ノート参照</button>
+  <button class="b" id="aiBtn" aria-controls="side" aria-pressed="false">Claude</button>
+  
+</header>
+<div id="app">
+  <nav id="list"></nav>
+  <section id="edit">
+    <div class="ehead"><span id="ehead">—</span><span class="sp"></span><span><kbd>Ctrl</kbd>+<kbd>↑↓</kbd> カード移動</span></div>
+    <textarea id="src" spellcheck="false" placeholder="## 見出し {#id}&#10;&#10;本文（Markdown）"></textarea>
+    <div id="figs"></div>
+  </section>
+  <section id="pvw">
+    <div class="ptools">
+      <span id="dims">—</span><span class="sp"></span>
+      <span class="seg" id="zoomSeg"><button data-v="fit">全体</button><button data-v="1">実寸</button><button data-v="2">×2</button></span>
+    </div>
+    <div id="stage"><div id="stageIn"></div></div>
+    <div id="meter"></div>
+  </section>
+  <aside id="side" aria-label="ノート参照とClaude">
+    <div class="sidehead">
+      <div class="seg" role="tablist" aria-label="補助欄">
+        <button id="referenceTab" role="tab" aria-controls="reference" aria-selected="false" tabindex="-1">ノート</button>
+        <button id="claudeTab" role="tab" aria-controls="ai" aria-selected="true">Claude</button>
+      </div>
+      <span class="sp"></span><button class="b" id="closeSide" aria-label="補助欄を閉じる">×</button>
+    </div>
+    <section id="reference" role="tabpanel" aria-labelledby="referenceTab" hidden>
+      <div class="reference-controls">
+        <select id="referenceFile" aria-label="参照するノート"><option value="">参照するノートを選択</option></select>
+        <a id="referenceOpen" target="_blank" rel="noopener" hidden>開く ↗</a>
+      </div>
+      <div id="referenceBody" tabindex="0" aria-label="参照ノートの本文"><p class="reference-empty">参照するノートを選んでください。</p></div>
+    </section>
+  <div id="ai" role="tabpanel" aria-labelledby="claudeTab">
+    <div class="aihead"><b>Claude</b>
+      <select id="model"><option value="">既定</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option></select>
+      <span class="sp"></span><button class="b" id="newChat" style="font-size:12px">新しい会話</button></div>
+    <div id="log"></div>
+    <div class="composer">
+      <div class="quick">
+        <button data-k="fit">収まるように削る</button>
+        <button data-k="diagram">図→テキスト図</button>
+        <button data-k="tidy">要約カードに整える</button>
+        <button data-k="cloze">穴埋めを付ける</button>
+      </div>
+      <div class="qrow"><textarea id="q" rows="2" placeholder="このカードについて（Enter で送信）"></textarea><button class="b pri" id="send">送信</button></div>
+    </div>
+  </div>
+  </aside>
+</div>
+
+<div class="modal" id="pick"><div class="dlg">
+  <div class="dh"><b>図を挿入</b><input id="pickQ" placeholder="絞り込み（例: 04_ / クラス図）"></div>
+  <div id="pickGrid"></div>
+  <div class="df"><span class="lbl">クリックでカーソル位置に挿入</span><span class="sp"></span><button class="b" data-close>閉じる</button></div>
+</div></div>
+<div class="modal" id="crop"><div class="dlg">
+  <div class="dh"><b>範囲を切り出す</b><span class="lbl">ドラッグで残す範囲を囲む（元画像は変わりません）</span></div>
+  <div id="cropWrap"><div id="cropBox"><img id="cropImg" alt=""><div id="cropRect"></div></div></div>
+  <div class="df"><button class="b" id="cropReset">全体に戻す</button><span class="sp"></span><button class="b" data-close>キャンセル</button><button class="b pri" id="cropOk">適用</button></div>
+</div></div>
+
+<div id="sheets"></div>
+<div id="toast"></div>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const LS = "reader:cards:";
+const lsGet = (k, d) => { try { const v = localStorage.getItem(LS + k); return v == null ? d : JSON.parse(v); } catch { return d; } };
+const lsSet = (k, v) => { try { localStorage.setItem(LS + k, JSON.stringify(v)); } catch {} };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const PX_MM = 96 / 25.4;              // CSS の 1mm
+const SIZES = { A6: [105, 148], hagaki: [100, 148] };
+const SIZE_NAME = { A6: "A6", hagaki: "はがき" };
+const FIG_TEXT_PT = 8;                // 誌面の図中文字の想定サイズ（縮小後の目安計算に使う）
+
+const S = {
+  path: null, text: "", mtime: null, dirty: false, saving: false, saveT: 0,
+  fm: {}, cards: [], cur: 0, zoom: lsGet("zoom", "fit"),
+  undo: [], redo: [], srcUndoAt: 0,
+  session: null, busy: false, ac: null, books: [],
+};
+const params = new URLSearchParams(location.search);
+const PRINT = params.get("print");
+
+// ------------------------------------------------------------ Markdown
+const md = markdownit({ html: true, breaks: true });
+md.block.ruler.before("paragraph", "card_clear", (state, startLine, endLine, silent) => {
+  const start = state.bMarks[startLine] + state.tShift[startLine];
+  const end = state.eMarks[startLine];
+  const match = state.src.slice(start, end).trim().match(/^\{([^{}]+)\}$/);
+  if (!match) return false;
+  let clear = false, space = null;
+  for (const part of match[1].trim().split(/\s+/)) {
+    if (part === "clear") clear = true;
+    else if (/^space=(?:\d+(?:\.\d*)?|\.\d+)$/.test(part)) {
+      space = Math.max(0, Math.min(30, Number(part.slice(6))));
+    } else return false;
+  }
+  if (!clear && space == null) return false;
+  if (silent) return true;
+  const token = state.push("card_clear", "div", 0);
+  token.block = true;
+  token.map = [startLine, startLine + 1];
+  token.meta = { clear, space };
+  state.line = startLine + 1;
+  return true;
+}, { alt: ["paragraph", "reference", "blockquote", "list"] });
+md.renderer.rules.card_clear = (tokens, idx, options, env) => {
+  if (env.anki) return "";
+  const { clear, space } = tokens[idx].meta;
+  const classes = ["card-directive", clear ? "card-clear" : "", space != null ? "card-space" : ""].filter(Boolean).join(" ");
+  const style = space == null ? "" : ` style="height:${space}mm"`;
+  return `<div class="${classes}"${style}></div>\n`;
+};
+const figAttrRe = /!\[([^\]]*)\]\(([^)\s]+)\)\{([^}]*)\}/g;
+
+/** 図の {…} 属性を読む */
+function parseFigAttrs(s) {
+  const a = { trim: true, bw: "", w: null, h: 0, float: "", crop: "" };
+  for (const t of (s || "").trim().split(/\s+/).filter(Boolean)) {
+    const [k, v] = t.split("=");
+    if (k === "trim") a.trim = true;
+    else if (k === "notrim") a.trim = false;
+    else if (k === "bw") a.bw = v || "auto";
+    else if (k === "w") a.w = Math.max(10, Math.min(100, +v || 100));
+    else if (k === "h") a.h = +v || 0;
+    else if (k === "float" && (v === "left" || v === "right")) a.float = v;
+    else if (k === "crop") a.crop = v || "";
+  }
+  return a;
+}
+function figAttrString(a) {
+  const t = [];
+  if (!a.trim) t.push("notrim");
+  if (a.bw) t.push(a.bw === "auto" ? "bw" : "bw=" + a.bw);
+  if (a.w != null) t.push("w=" + a.w);
+  if (a.h) t.push("h=" + a.h);
+  if (a.float) t.push("float=" + a.float);
+  if (a.crop) t.push("crop=" + a.crop);
+  return t.length ? "{" + t.join(" ") + "}" : "";
+}
+/** Relative image references are resolved by the configured server. */
+function repoPath(src, base) { return src; }
+function figUrl(rel, a, px) {
+  const q = new URLSearchParams({ path: S.path, src: rel, trim: a.trim ? "1" : "0", bw: a.bw || "0", w: String(Math.round(px || 0)) });
+  if (a.crop) q.set("crop", a.crop);
+  return "/api/fig?" + q.toString();
+}
+
+const defImage = md.renderer.rules.image;
+md.renderer.rules.image = (t, i, o, env, self) => {
+  const tok = t[i];
+  const title = tok.attrGet("title") || "";
+  const a = parseFigAttrs(title.startsWith("§") ? title.slice(1) : "");
+  if (title.startsWith("§")) tok.attrs = tok.attrs.filter(([k]) => k !== "title");
+  const src = tok.attrGet("src");
+  if (src && !/^[a-z]+:/i.test(src) && !src.startsWith("/")) {
+    const rel = repoPath(src, env.path);
+    const autoWidth = a.w == null;
+    const mm = env.contentW * (autoWidth ? 1 : a.w / 100);
+    const px = env.anki ? 900 : autoWidth ? 0 : mm / 25.4 * (a.bw ? 600 : 300);
+    tok.attrSet("src", figUrl(rel, a, px));
+    tok.attrSet("data-rel", rel);
+    tok.attrSet("data-q", JSON.stringify({ trim: a.trim, crop: a.crop }));
+    if (autoWidth) tok.attrSet("data-auto-w", "1");
+  }
+  if (!env.anki) {
+    let st = a.w == null ? "width:auto;max-width:100%" : `width:${a.w}%`;
+    if (a.h) st += `;max-height:${a.h}mm;width:auto;max-width:${a.w == null ? 100 : a.w}%`;
+    tok.attrSet("style", st);
+    if (a.float) tok.attrSet("class", "fl-" + a.float);
+  }
+  return defImage(t, i, o, env, self);
+};
+const defFence = md.renderer.rules.fence;
+md.renderer.rules.fence = (t, i, o, env, self) => {
+  const info = t[i].info.trim().split(/\s+/);
+  if (info[0] !== "nomnoml") return defFence(t, i, o, env, self);
+  const opt = Object.fromEntries(info.slice(1).map(x => x.split("=")));
+  const fs = parseFloat(opt.fs || info.find(x => /^\d+(\.\d+)?pt$/.test(x)) || "6.5");
+  return renderNomnoml(t[i].content, fs, opt.dir, env);
+};
+
+let nmSeq = 0;
+function renderNomnoml(src, fs, dir, env) {
+  const BASE = 12;
+  const head = [
+    `#fontSize: ${BASE}`, "#padding: 4", "#spacing: 22", "#leading: 1.2", "#lineWidth: 1.1",
+    "#font: BIZ UDPGothic", "#fill: #ffffff", "#stroke: #111111", "#edgeMargin: 2",
+    "#arrowSize: 0.8", "#gutter: 2", "#zoom: 1", `#direction: ${dir === "right" ? "right" : "down"}`,
+  ].join("\n");
+  try {
+    let svg = nomnoml.renderSvg(head + "\n" + src, document);
+    const w = parseFloat((svg.match(/<svg[^>]*\swidth="([\d.]+)/) || [])[1] || 0);
+    const h = parseFloat((svg.match(/<svg[^>]*\sheight="([\d.]+)/) || [])[1] || 0);
+    if (w && h) {
+      const k = fs / BASE;
+      const size = env.anki ? `width="${Math.round(w)}" height="${Math.round(h)}"` : `width="${(w * k).toFixed(2)}pt" height="${(h * k).toFixed(2)}pt"`;
+      svg = svg.replace(/<svg([^>]*?)\swidth="[\d.]+"\s+height="[\d.]+"/, `<svg$1 ${size} viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid meet"`);
+    }
+    return `<div class="nm" data-fs="${fs}" data-w="${w}">${svg}</div>`;
+  } catch (e) {
+    return `<div class="nmerr">テキスト図の書き方に誤りがあります: ${esc(e.message)}</div>`;
+  }
+}
+
+// ------------------------------------------------------------ カードファイルを読む
+/** 前付けと、`## ` 見出しで区切ったカードに分ける。各カードは行範囲 [s, e) を持つ */
+function parseFile(text) {
+  const lines = text.split("\n");
+  const fm = {};
+  let i = 0;
+  if (lines[0] === "---") {
+    const end = lines.indexOf("---", 1);
+    if (end > 0) {
+      for (const l of lines.slice(1, end)) { const m = l.match(/^([\w-]+):\s*(.*)$/); if (m) fm[m[1]] = m[2].trim(); }
+      i = end + 1;
+    }
+  }
+  const cards = [];
+  let fence = false;
+  for (; i < lines.length; i++) {
+    if (/^(```|~~~)/.test(lines[i])) fence = !fence;
+    if (!fence && /^## /.test(lines[i])) {
+      if (cards.length) cards.at(-1).e = i;
+      cards.push({ s: i, e: lines.length });
+    }
+  }
+  for (const c of cards) {
+    const head = lines[c.s];
+    const m = head.match(/^##\s+(.*?)\s*(?:\{([^}]*)\})?\s*$/);
+    c.title = m ? m[1] : head.slice(3);
+    c.attrs = {};
+    c.id = "";
+    for (const t of (m && m[2] || "").split(/\s+/).filter(Boolean)) {
+      if (t.startsWith("#")) c.id = t.slice(1);
+      else { const [k, v] = t.split("="); c.attrs[k] = v ?? true; }
+    }
+    c.meta = {};
+    let j = c.s + 1;
+    while (j < c.e && /^(source|tags):\s*/.test(lines[j])) {
+      const [, k, v] = lines[j].match(/^(source|tags):\s*(.*)$/);
+      c.meta[k] = v.trim(); j++;
+    }
+    c.body = lines.slice(j, c.e).join("\n").trim();
+    c.raw = lines.slice(c.s, c.e).join("\n").replace(/\n+$/, "");
+  }
+  return { lines, fm, cards };
+}
+
+/** カードの寸法（mm）と組版の設定 */
+function spec(c) {
+  const size = SIZES[c.attrs.size] ? c.attrs.size : SIZES[S.fm.size] ? S.fm.size : "A6";
+  const orient = (c.attrs.orient || S.fm.orient) === "landscape" ? "landscape" : "portrait";
+  let [W, H] = SIZES[size];
+  if (orient === "landscape") [W, H] = [H, W];
+  const m = +(c.attrs.m || S.fm.margin || 5);
+  const cols = +(c.attrs.cols || 1);
+  return {
+    size, orient, W, H, m, cols,
+    min: +(c.attrs.min || S.fm.min || 6), max: +(c.attrs.max || S.fm.max || 11),
+    tfs: +(c.attrs.tfs || S.fm.tfs || 11),
+    contentW: (W - 2 * m - (cols > 1 ? 3.5 : 0)) / cols,
+  };
+}
+
+function bodyHtml(c, sp, anki) {
+  const src = c.body.replace(figAttrRe, (_, alt, url, attrs) => `![${alt}](${url} "§${attrs.replace(/"/g, "")}")`);
+  let h = md.render(src, { path: S.path, contentW: sp.contentW, anki });
+  if (!anki) h = h.replace(/\{\{c\d+::(.*?)(?:::(.*?))?\}\}/g, '<span class="cz">$1</span>');
+  return ReaderHTML.clean(h,S.path);
+}
+
+function cardEl(c) {
+  const sp = spec(c);
+  const el = document.createElement("div");
+  el.className = "card";
+  el.style.width = sp.W + "mm";
+  el.style.height = sp.H + "mm";
+  el.style.setProperty("--m", sp.m + "mm");
+  el.style.setProperty("--tfs", sp.tfs + "pt");
+  const foot = [c.meta.tags, (c.meta.source || "").replace(/^.*\//, "").replace(/\.md(#.*)?$/, "")].filter(Boolean).join(" · ");
+  el.innerHTML = `<div class="ci"><div class="ct">${ReaderHTML.clean(md.renderInline(c.title),S.path)}</div>
+    <div class="cb${sp.cols > 1 ? " cols2" : ""}">${bodyHtml(c, sp, false)}</div>
+    <div class="cf"><span>${esc(foot)}</span><span>${esc(c.id)}</span></div></div>`;
+  el._spec = sp;
+  return el;
+}
+
+// ------------------------------------------------------------ 自動フィット
+/** 本文の文字サイズを上限から下限の間で、はみ出さない最大にする */
+async function fit(el) {
+  const b = el.querySelector(".cb"), sp = el._spec;
+  await Promise.all(Array.from(b.querySelectorAll("img"), img => img.complete ? 0 : new Promise(r => { img.onload = img.onerror = r; })));
+  await Promise.all(Array.from(b.querySelectorAll('img[data-auto-w="1"][data-rel]'), async img => {
+    const info = await figInfo(img.dataset.rel, JSON.parse(img.dataset.q || "{}"));
+    if (info) img.style.width = `${Math.min(info.w / info.dpi * 25.4, sp.contentW)}mm`;
+  }));
+  const over = () => b.scrollHeight > b.clientHeight + 0.5 || b.scrollWidth > b.clientWidth + 0.5;
+  const set = pt => { b.style.fontSize = pt + "pt"; };
+  let fs;
+  set(sp.max);
+  if (!over()) fs = sp.max;
+  else {
+    set(sp.min);
+    if (over()) fs = sp.min;
+    else {
+      let lo = sp.min, hi = sp.max;
+      while (hi - lo > 0.125) { const mid = (lo + hi) / 2; set(mid); if (over()) hi = mid; else lo = mid; }
+      fs = Math.floor(lo * 4) / 4;
+    }
+  }
+  set(fs);
+  const isOver = over();
+  el.classList.toggle("over", isOver);
+  // 溢れているときの量は、段組みなしで高さを測って出す
+  let fill = b.scrollHeight / b.clientHeight;
+  if (isOver && sp.cols > 1) fill = b.scrollWidth / b.clientWidth;
+  el._fit = { fs, over: isOver, fill };
+  return el._fit;
+}
+
+// ------------------------------------------------------------ 画面
+const list = $("#list"), src = $("#src"), stageIn = $("#stageIn");
+
+async function renderAll() {
+  const p = parseFile(S.text);
+  S.fm = p.fm; S.cards = p.cards; S.lines = p.lines;
+  $("#addFig").disabled = !S.cards.length;
+  if (S.cur >= S.cards.length) S.cur = Math.max(0, S.cards.length - 1);
+  paintHeader();
+  await renderList();
+  await renderCurrent();
+}
+function paintHeader() {
+  for (const b of document.querySelectorAll("#sizeSeg button")) b.classList.toggle("on", b.dataset.v === (S.fm.size || "A6"));
+  for (const b of document.querySelectorAll("#orientSeg button")) b.classList.toggle("on", b.dataset.v === (S.fm.orient || "portrait"));
+}
+
+const THUMB_W = 190;
+async function renderList() {
+  const frag = document.createDocumentFragment();
+  if (!S.cards.length) {
+    list.innerHTML = `<div class="empty">カードがありません。「＋ カード」で作るか、ノートエディタでブロックの ▤ を押すと追加されます。</div>`;
+    return;
+  }
+  const old = new Map(Array.from(list.querySelectorAll(".it"), el => [el._key, el]));
+  const jobs = [];
+  S.cards.forEach((c, i) => {
+    const key = c.raw + "\u0000" + JSON.stringify([S.fm.size, S.fm.orient, S.fm.margin, S.fm.min, S.fm.max]);
+    let it = old.get(key);
+    if (it) old.delete(key);
+    else {
+      it = document.createElement("div");
+      it.className = "it"; it._key = key;
+      const el = cardEl(c), sp = el._spec;
+      const k = THUMB_W / (sp.W * PX_MM);
+      it.innerHTML = `<div class="nm"><span></span><i></i><button class="del" title="このカードを削除">🗑</button></div>
+        <div class="thumb" style="width:${THUMB_W}px;height:${sp.H * PX_MM * k}px"></div>`;
+      el.style.transform = `scale(${k})`;
+      it.querySelector(".thumb").appendChild(el);
+      jobs.push(fit(el).then(f => {
+        const i2 = it.querySelector("i");
+        i2.textContent = f.over ? `溢れ ${Math.round(f.fill * 100)}%` : `${f.fs}pt`;
+        i2.className = f.over ? "bad" : f.fs < 6.5 ? "warn" : "ok";
+      }));
+    }
+    it.dataset.i = i;
+    it.querySelector(".nm span").textContent = `${i + 1}. ${ReaderHTML.text(md.renderInline(c.title),S.path)}`;
+    it.classList.toggle("on", i === S.cur);
+    frag.appendChild(it);
+  });
+  list.replaceChildren(frag);
+  await Promise.all(jobs);
+}
+list.addEventListener("click", e => {
+  const it = e.target.closest(".it"); if (!it) return;
+  const i = +it.dataset.i;
+  if (e.target.closest(".del")) { deleteCard(i); return; }
+  selectCard(i);
+});
+function selectCard(i, focus) {
+  S.cur = Math.max(0, Math.min(S.cards.length - 1, i));
+  if (S.path) lsSet("cur:" + S.path, S.cur);
+  for (const it of list.querySelectorAll(".it")) it.classList.toggle("on", +it.dataset.i === S.cur);
+  const it = list.querySelector(`.it[data-i="${S.cur}"]`);
+  if (it) it.scrollIntoView({ block: "nearest" });
+  renderCurrent();
+  if (focus) src.focus();
+}
+
+let curEl = null;
+async function renderCurrent() {
+  const c = S.cards[S.cur];
+  if (document.activeElement !== src || src._card !== (c && c.id + c.s)) {
+    src.value = c ? c.raw : "";
+    src._card = c && c.id + c.s;
+  }
+  src.disabled = !c;
+  if (!c) { stageIn.replaceChildren(); $("#meter").textContent = ""; $("#figs").replaceChildren(); $("#ehead").textContent = "—"; return; }
+  $("#ehead").textContent = `カード ${S.cur + 1} / ${S.cards.length}  ·  ${c.id ? "#" + c.id : "ID なし"}  ·  ${c.s + 1}〜${c.e} 行目`;
+  const el = cardEl(c);
+  curEl = el;
+  const sp = el._spec;
+  $("#dims").textContent = `${SIZE_NAME[sp.size]} ${sp.orient === "landscape" ? "横" : "縦"}  ${sp.W}×${sp.H}mm  ·  本文域 ${(sp.W - 2 * sp.m).toFixed(0)}×${(sp.H - 2 * sp.m).toFixed(0)}mm`;
+  stageIn.replaceChildren(el);
+  applyZoom();
+  const f = await fit(el);
+  if (curEl !== el) return;
+  await meter(el, f);
+  renderFigs(c, el);
+}
+function applyZoom() {
+  if (!curEl) return;
+  const sp = curEl._spec, st = $("#stage");
+  const w = sp.W * PX_MM, h = sp.H * PX_MM;
+  let k = S.zoom === "fit" ? Math.min((st.clientWidth - 40) / w, (st.clientHeight - 40) / h) : +S.zoom;
+  k = Math.max(0.2, k);
+  curEl.style.transform = `scale(${k})`;
+  stageIn.style.width = w * k + "px"; stageIn.style.height = h * k + "px";
+  for (const b of document.querySelectorAll("#zoomSeg button")) b.classList.toggle("on", b.dataset.v === String(S.zoom));
+}
+$("#zoomSeg").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; S.zoom = b.dataset.v === "fit" ? "fit" : +b.dataset.v; lsSet("zoom", S.zoom); applyZoom(); });
+new ResizeObserver(() => applyZoom()).observe($("#stage"));
+
+// ------------------------------------------------------------ 密度の表示
+const infoCache = new Map();
+async function figInfo(rel, q) {
+  const key = S.path + rel + JSON.stringify(q);
+  if (!infoCache.has(key)) {
+    const u = new URLSearchParams({ path: S.path, src: rel, trim: q.trim ? "1" : "0" });
+    if (q.crop) u.set("crop", q.crop);
+    infoCache.set(key, fetch("/api/figinfo?" + u).then(r => r.ok ? r.json() : null).catch(() => null));
+  }
+  return infoCache.get(key);
+}
+/** 図 1 枚の縮小率と、図中の文字がおよそ何 pt になるか */
+async function figStat(img) {
+  const info = await figInfo(img.dataset.rel, JSON.parse(img.dataset.q || "{}"));
+  if (!info) return null;
+  const printedMm = img.offsetWidth / PX_MM;
+  const origMm = info.w / info.dpi * 25.4;
+  const ratio = printedMm / origMm;
+  return { ratio, pt: FIG_TEXT_PT * ratio };
+}
+const cls = (v, ok, warn) => v >= ok ? "ok" : v >= warn ? "warn" : "bad";
+async function meter(el, f) {
+  const parts = [];
+  const sp = el._spec;
+  parts.push(`<span class="${f.over ? "bad" : cls(f.fs, 6.5, 6)}">本文 ${f.fs}pt${f.over ? `（最小でも ${Math.round(f.fill * 100)}% 溢れ）` : ""}</span>`);
+  if (!f.over) parts.push(`<span>充填 ${Math.round(f.fill * 100)}%</span>`);
+  parts.push(`<span class="lbl">範囲 ${sp.min}–${sp.max}pt</span>`);
+  const imgs = Array.from(el.querySelectorAll(".cb img[data-rel]"));
+  const stats = await Promise.all(imgs.map(figStat));
+  stats.forEach((s, i) => {
+    if (s) parts.push(`<span class="${cls(s.pt, 6, 5)}">図${i + 1} 縮小 ${Math.round(s.ratio * 100)}%（図中 ≈${s.pt.toFixed(1)}pt）</span>`);
+  });
+  el.querySelectorAll(".nm").forEach((n, i) => {
+    const svg = n.querySelector("svg"); if (!svg) return;
+    const natPt = +n.dataset.w * (+n.dataset.fs / 12) * 96 / 72 / PX_MM;  // pt 指定幅を mm に
+    const shown = svg.getBoundingClientRect().width / (el.getBoundingClientRect().width / (sp.W * PX_MM)) / PX_MM;
+    const pt = +n.dataset.fs * Math.min(1, shown / natPt || 1);
+    parts.push(`<span class="${cls(pt, 6, 5)}">テキスト図${i + 1} ${pt.toFixed(1)}pt</span>`);
+  });
+  $("#meter").innerHTML = parts.join("");
+  el._stats = stats;
+}
+
+// ------------------------------------------------------------ 図の調整パネル
+const figTokRe = /!\[([^\]]*)\]\(([^)\s]+)\)(\{[^}]*\})?/g;
+function figsIn(raw) { return Array.from(raw.matchAll(figTokRe), m => ({ m: m[0], alt: m[1], url: m[2], a: parseFigAttrs((m[3] || "").slice(1, -1)), index: m.index })); }
+
+function renderFigs(c, el) {
+  const box = $("#figs");
+  const figs = figsIn(c.raw);
+  if (!figs.length) { box.replaceChildren(); return; }
+  box.innerHTML = figs.map((f, n) => {
+    const rel = repoPath(f.url, S.path);
+    const s = el._stats && el._stats[n];
+    return `<div class="fg" data-n="${n}">
+      <img class="tn" src="${esc(figUrl(rel, f.a, 200))}" alt="">
+      <div class="fn"><b>図${n + 1}</b> ${esc(f.alt || rel.split("/").pop())}</div>
+      <div class="ctl">
+        <label><input type="checkbox" data-k="trim" ${f.a.trim ? "checked" : ""}> 余白トリム</label>
+        <label>2値化 <select data-k="bw">
+          ${[["", "なし"], ["auto", "自動"], ["150", "細く"], ["190", "標準"], ["225", "太く"]].map(([v, l]) => `<option value="${v}" ${String(f.a.bw) === v ? "selected" : ""}>${l}</option>`).join("")}
+        </select></label>
+        <label>幅 <input type="range" min="20" max="100" step="5" value="${f.a.w ?? 100}" data-k="w"> <span>${f.a.w == null ? "自動（原寸まで）" : f.a.w + "%"}</span>
+          <button class="b ${f.a.w == null ? "on" : ""}" data-k="autow" title="図の原寸（300dpi換算）まで">自動</button></label>
+        <label>配置 <select data-k="float">
+          ${[["", "中央"], ["right", "右＋回り込み"], ["left", "左＋回り込み"]].map(([v, l]) => `<option value="${v}" ${f.a.float === v ? "selected" : ""}>${l}</option>`).join("")}
+        </select></label>
+      </div>
+      <div class="ctl">
+        <button class="b" data-k="crop">範囲${f.a.crop ? "を変更" : "を切り出す"}…</button>
+        ${f.a.crop ? `<button class="b" data-k="uncrop">切り出し解除</button>` : ""}
+        <span class="ro ${s ? cls(s.pt, 6, 5) : ""}">${s ? `縮小 ${Math.round(s.ratio * 100)}% · 図中 ≈${s.pt.toFixed(1)}pt` : ""}</span>
+      </div>
+    </div>`;
+  }).join("");
+}
+function updateFig(n, patch) {
+  const c = S.cards[S.cur];
+  const f = figsIn(c.raw)[n]; if (!f) return;
+  const a = { ...f.a, ...patch };
+  const next = c.raw.slice(0, f.index) + `![${f.alt}](${f.url})${figAttrString(a)}` + c.raw.slice(f.index + f.m.length);
+  replaceCard(S.cur, next);
+}
+$("#figs").addEventListener("change", e => {
+  const row = e.target.closest(".fg"), k = e.target.dataset.k; if (!row || !k) return;
+  const n = +row.dataset.n;
+  if (k === "trim") updateFig(n, { trim: e.target.checked });
+  if (k === "bw") updateFig(n, { bw: e.target.value });
+  if (k === "w") updateFig(n, { w: +e.target.value });
+  if (k === "float") updateFig(n, { float: e.target.value });
+});
+$("#figs").addEventListener("input", e => { if (e.target.dataset.k === "w") e.target.nextElementSibling.textContent = e.target.value + "%"; });
+$("#figs").addEventListener("click", e => {
+  const b = e.target.closest("button[data-k]"); if (!b) return;
+  const n = +b.closest(".fg").dataset.n;
+  if (b.dataset.k === "autow") updateFig(n, { w: null });
+  if (b.dataset.k === "uncrop") updateFig(n, { crop: "" });
+  if (b.dataset.k === "crop") openCrop(n);
+});
+
+// 範囲の切り出し
+let cropN = -1, cropSel = null;
+function openCrop(n) {
+  const c = S.cards[S.cur], f = figsIn(c.raw)[n];
+  cropN = n;
+  const img = $("#cropImg");
+  img.src = Reader.assetUrl(f.url, S.path);
+  const cr = f.a.crop ? f.a.crop.split(",").map(Number) : [0, 0, 1, 1];
+  cropSel = cr;
+  img.onload = () => drawCrop();
+  $("#crop").classList.add("on");
+}
+function drawCrop() {
+  const img = $("#cropImg"), r = $("#cropRect"), [x0, y0, x1, y1] = cropSel;
+  Object.assign(r.style, { left: x0 * img.width + "px", top: y0 * img.height + "px", width: (x1 - x0) * img.width + "px", height: (y1 - y0) * img.height + "px" });
+}
+$("#cropBox").addEventListener("pointerdown", e => {
+  const img = $("#cropImg"), rc = img.getBoundingClientRect();
+  const pt = ev => [Math.max(0, Math.min(1, (ev.clientX - rc.left) / rc.width)), Math.max(0, Math.min(1, (ev.clientY - rc.top) / rc.height))];
+  const [ax, ay] = pt(e);
+  const move = ev => { const [bx, by] = pt(ev); cropSel = [Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by)]; drawCrop(); };
+  const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
+  addEventListener("pointermove", move); addEventListener("pointerup", up);
+  e.preventDefault();
+});
+$("#cropReset").addEventListener("click", () => { cropSel = [0, 0, 1, 1]; drawCrop(); });
+$("#cropOk").addEventListener("click", () => {
+  const [x0, y0, x1, y1] = cropSel;
+  const full = x0 < 0.005 && y0 < 0.005 && x1 > 0.995 && y1 > 0.995;
+  const tiny = x1 - x0 < 0.02 || y1 - y0 < 0.02;
+  if (!tiny) updateFig(cropN, { crop: full ? "" : cropSel.map(v => v.toFixed(3)).join(",") });
+  $("#crop").classList.remove("on");
+});
+for (const b of document.querySelectorAll("[data-close]")) b.addEventListener("click", () => b.closest(".modal").classList.remove("on"));
+addEventListener("keydown", e => { if (e.key === "Escape") document.querySelectorAll(".modal.on").forEach(m => m.classList.remove("on")); });
+
+// 図の挿入
+let figList = null;
+async function openPicker() {
+  if (!S.path) return;
+  const book = S.path;
+  if (!figList || figList.book !== book) {
+    const j = await (await fetch("/api/figures?path=" + encodeURIComponent(S.path))).json();
+    figList = { book, ...j };
+  }
+  const pre = (S.path.split("/").pop().match(/^(\d+)_/) || [])[1];
+  $("#pickQ").value = pre ? pre + "_" : "";
+  paintPicker();
+  $("#pick").classList.add("on");
+  $("#pickQ").focus();
+}
+function paintPicker() {
+  const q = $("#pickQ").value.trim().toLowerCase();
+  const files = figList.files.filter(f => !q || f.toLowerCase().includes(q));
+  $("#pickGrid").innerHTML = files.map(f => `<figure data-f="${esc(f)}"><img loading="lazy" src="/files/${esc(figList.dir.split("/").map(encodeURIComponent).join("/") + "/" + encodeURIComponent(f))}" alt=""><figcaption title="${esc(f)}">${esc(f.replace(/\.png$/, ""))}</figcaption></figure>`).join("")
+    || `<p class="lbl">該当する図がありません</p>`;
+}
+$("#pickQ").addEventListener("input", paintPicker);
+$("#pickGrid").addEventListener("click", e => {
+  const f = e.target.closest("figure"); if (!f) return;
+  const name = f.dataset.f;
+  const alt = name.replace(/\.png$/, "").replace(/^\d+_/, "").replace(/_/g, " ");
+  const url = figList.relative[name].split("/").map(part => encodeURIComponent(part).replace(/[()]/g, c => "%" + c.charCodeAt(0).toString(16))).join("/");
+  insertAtCursor(`![${alt}](${url})`);
+  $("#pick").classList.remove("on");
+});
+$("#addFig").addEventListener("click", openPicker);
+function insertAtCursor(text) {
+  if (!S.cards.length) addCard();
+  const a = src.selectionStart ?? src.value.length, b = src.selectionEnd ?? a;
+  const before = src.value.slice(0, a), after = src.value.slice(b);
+  const pre = before && !before.endsWith("\n\n") ? (before.endsWith("\n") ? "\n" : "\n\n") : "";
+  const v = before + pre + text + "\n" + (after.startsWith("\n") ? "" : "\n") + after;
+  replaceCard(S.cur, v.replace(/\n+$/, ""));
+  src.value = S.cards[S.cur].raw;
+  const pos = (before + pre + text).length;
+  src.focus(); src.setSelectionRange(pos, pos);
+}
+
+// ------------------------------------------------------------ 編集
+function setText(t, o = {}) {
+  if (t === S.text) return;
+  if (o.undo !== false) { S.undo.push(S.text); if (S.undo.length > 200) S.undo.shift(); S.redo = []; }
+  S.text = t;
+  markDirty();
+  scheduleRender(o.now ? 0 : 150);
+}
+let renderT = 0;
+function scheduleRender(ms) { clearTimeout(renderT); renderT = setTimeout(renderAll, ms); }
+function replaceCard(i, raw, o = {}) {
+  const c = S.cards[i];
+  const lines = S.lines.slice();
+  const tail = lines.slice(c.e);
+  const ins = raw.split("\n");
+  // 次のカードとの間に空行を 1 つ置く
+  if (tail.length && ins.at(-1) !== "") ins.push("");
+  lines.splice(c.s, c.e - c.s, ...ins);
+  S.lines = lines;
+  c.raw = raw;
+  c.e = c.s + ins.length;
+  setText(lines.join("\n"), { now: true, ...o });
+}
+src.addEventListener("input", () => {
+  if (!S.cards[S.cur]) return;
+  const now = Date.now(), push = now - S.srcUndoAt > 1500;
+  S.srcUndoAt = now;
+  const c = S.cards[S.cur];
+  const lines = S.lines.slice();
+  const ins = src.value.replace(/\n+$/, "").split("\n");
+  if (c.e < lines.length) ins.push("");
+  lines.splice(c.s, c.e - c.s, ...ins);
+  S.lines = lines;
+  S.cards[S.cur].e = c.s + ins.length;
+  S.text = lines.join("\n") !== S.text ? (push && S.undo.push(S.text), lines.join("\n")) : S.text;
+  markDirty();
+  scheduleRender(150);
+});
+
+function addCard() {
+  if (!S.path) {
+    status("保存先なし", "err");
+    toast("カードの保存先となる章を選んでください");
+    return;
+  }
+  const id = "c" + Math.random().toString(16).slice(2, 10);
+  const raw = `## 新しいカード {#${id}}\n\n`;
+  const lines = S.text.replace(/\n+$/, "").split("\n");
+  const at = S.cards.length ? S.cards[S.cur].e : lines.length;
+  const ins = raw.split("\n");
+  if (lines[at - 1] !== "") ins.unshift("");
+  lines.splice(at, 0, ...ins);
+  setText(lines.join("\n"), { now: true });
+  const nextIdx = S.cards.length ? S.cur + 1 : 0;
+  setTimeout(() => {
+    selectCard(nextIdx, true);
+    const t = src.value.indexOf("新しいカード");
+    src.setSelectionRange(t, t + 6);
+  }, 30);
+}
+function deleteCard(i) {
+  const c = S.cards[i];
+  const lines = S.lines.slice();
+  lines.splice(c.s, c.e - c.s);
+  setText(lines.join("\n"), { now: true });
+  toast(`「${c.title}」を削除しました`, "戻す", undo);
+}
+function setFront(k, v) {
+  const p = parseFile(S.text);
+  const lines = S.text.split("\n");
+  if (lines[0] === "---" && lines.indexOf("---", 1) > 0) {
+    const end = lines.indexOf("---", 1);
+    const idx = lines.slice(1, end).findIndex(l => l.startsWith(k + ":"));
+    if (idx >= 0) lines[idx + 1] = `${k}: ${v}`; else lines.splice(end, 0, `${k}: ${v}`);
+  } else lines.unshift("---", `${k}: ${v}`, "---");
+  setText(lines.join("\n"), { now: true });
+  void p;
+}
+$("#sizeSeg").addEventListener("click", e => { const b = e.target.closest("button"); if (b) setFront("size", b.dataset.v); });
+$("#orientSeg").addEventListener("click", e => { const b = e.target.closest("button"); if (b) setFront("orient", b.dataset.v); });
+$("#addCard").addEventListener("click", addCard);
+function undo() { if (!S.undo.length) return; S.redo.push(S.text); S.text = S.undo.pop(); src._card = null; markDirty(); renderAll(); }
+function redo() { if (!S.redo.length) return; S.undo.push(S.text); S.text = S.redo.pop(); src._card = null; markDirty(); renderAll(); }
+addEventListener("keydown", e => {
+  if (e.target.closest(".reader-terminal")) return;
+  if (e.isComposing || e.keyCode === 229) return;
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === "s") { e.preventDefault(); flush(); }
+  else if (mod && e.key === "Enter") { e.preventDefault(); addCard(); }
+  else if (mod && e.key === "ArrowDown") { e.preventDefault(); selectCard(S.cur + 1, document.activeElement === src); }
+  else if (mod && e.key === "ArrowUp") { e.preventDefault(); selectCard(S.cur - 1, document.activeElement === src); }
+  else if (!e.target.matches("textarea,input,select") && mod && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+});
+
+// ------------------------------------------------------------ 読み込みと保存
+function status(msg, c = "") { const el = $("#status"); el.textContent = msg; el.className = c; }
+function markDirty() {
+  if (!S.path) { S.dirty = false; status("保存先なし", "err"); toast("保存先が選ばれていません"); return; }
+  S.dirty = true; status("未保存", "dirty"); clearTimeout(S.saveT); S.saveT = setTimeout(save, 900);
+}
+const api = (p, q = "") => `/api/${p}?path=${encodeURIComponent(S.path)}${q}`;
+async function save(force) {
+  if (!S.dirty) return;
+  if (!S.path) { status("保存先なし", "err"); toast("保存先がないため保存できません"); return; }
+  if (S.saving) { clearTimeout(S.saveT); S.saveT = setTimeout(save, 300); return; }
+  S.saving = true;
+  const text = S.text;
+  try {
+    const r = await fetch(api("file"), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, mtime: force ? null : S.mtime, create: S.mtime == null && !force }) });
+    if (r.status === 409) {
+      status("競合", "err");
+      toast("別の場所でファイルが変わりました", "上書き保存", () => save(true), "読み込み直す", () => openFile(S.path));
+      return;
+    }
+    if (!r.ok) throw new Error(await r.text());
+    S.mtime = (await r.json()).mtime;
+    if (S.text === text) { S.dirty = false; status("保存済み"); } else markDirty();
+  } catch (e) { status("保存失敗", "err"); toast("保存に失敗しました: " + e.message); }
+  finally { S.saving = false; }
+}
+async function flush() { clearTimeout(S.saveT); if (S.dirty) await save(); return !S.dirty; }
+addEventListener("beforeunload", e => { if (S.dirty) { save(); e.preventDefault(); } });
+
+async function loadFiles() {
+  const { books } = await (await fetch(Reader.listUrl("cardfiles"))).json();
+  S.books = books;
+  const sel = $("#file");
+  sel.innerHTML = books.map(b => {
+    const chapters = b.notes.map(n => {
+      const path = b.dir + "/" + n + ".md";
+      return `<option value="${esc(path)}">${esc(n)}${b.files.includes(n + ".md") ? "" : "（新規）"}</option>`;
+    }).join("");
+    const extras = b.files.filter(f => !b.notes.includes(f.replace(/\.md$/, ""))).map(f =>
+      `<option value="${esc(b.dir + "/" + f)}">${esc(f.replace(/\.md$/, ""))}</option>`).join("");
+    return `<optgroup label="${esc(b.book)}">${chapters}${extras}</optgroup>`;
+  }).join("");
+  return books.flatMap(b => [
+    ...b.notes.map(n => ({ path: b.dir + "/" + n + ".md", book: b.book, chapter: n })),
+    ...b.files.filter(f => !b.notes.includes(f.replace(/\.md$/, ""))).map(f => ({ path: b.dir + "/" + f, book: b.book, chapter: null })),
+  ]);
+}
+$("#file").addEventListener("change", async e => {
+  const v = e.target.value;
+  if (v) openFile(v);
+});
+async function openFile(path, cardId) {
+  if (!await flush()) return;
+  const r = await fetch(`/api/file?path=${encodeURIComponent(path)}`);
+  if (!r.ok) { toast(await r.text()); return; }
+  const j = await r.json();
+  Object.assign(S, { path, text: j.text, mtime: j.mtime, dirty: false, undo: [], redo: [], cur: 0 });
+  src._card = null;
+  $("#file").value = path;
+  status(j.mtime == null ? "新規（未保存）" : "保存済み");
+  $("#addCard").disabled = false;
+  history.replaceState(null, "", "#" + encodeURIComponent(path) + (cardId ? "&" + cardId : ""));
+  lsSet("last", path);
+  document.title = path.split("/").pop().replace(/\.md$/, "") + " — カードエディタ";
+  const p = parseFile(S.text);
+  const idx = cardId ? p.cards.findIndex(c => c.id === cardId) : lsGet("cur:" + path, 0);
+  S.cur = Math.max(0, Math.min(p.cards.length - 1, idx < 0 ? p.cards.length - 1 : idx));
+  await renderAll();
+}
+setInterval(() => { if (S.path) lsSet("cur:" + S.path, S.cur); }, 2000);
+// ノートエディタからの追加やターミナルでの編集を拾う
+setInterval(async () => {
+  if (!S.path || S.saving || document.hidden) return;
+  const m0 = S.mtime;
+  try {
+    const j = await (await fetch(api("file", "&stat=1"))).json();
+    if (j.mtime === m0 || S.saving || S.mtime !== m0) return;
+    if (S.dirty) { status("競合", "err"); return; }
+    const full = await (await fetch(api("file"))).json();
+    const before = parseFile(S.text).cards.length;
+    S.undo.push(S.text); S.text = full.text; S.mtime = full.mtime; src._card = null;
+    await renderAll();
+    const after = S.cards.length;
+    if (after > before) { selectCard(after - 1); toast(`カードが ${after - before} 枚追加されました`); }
+    else toast("ディスク上の変更を読み込みました");
+  } catch {}
+}, 2500);
+
+// ------------------------------------------------------------ 印刷と書き出し
+function printUrl(lay, auto) {
+  return `/cards?print=${encodeURIComponent(S.path)}&layout=${lay}&frame=${$("#frame").checked ? 1 : 0}${auto ? "&auto=1" : ""}`;
+}
+$("#layout").value = lsGet("layout", "a4");
+$("#layout").addEventListener("change", e => { lsSet("layout", e.target.value); $("#frame").checked = e.target.value === "a4"; });
+$("#printBtn").addEventListener("click", async () => {
+  await flush();
+  window.open(printUrl($("#layout").value, true), "_blank");
+  toast("印刷ダイアログで「倍率: 100%（実際のサイズ）」「余白: なし」を選んでください");
+});
+$("#pdfBtn").addEventListener("click", async () => {
+  await flush();
+  const b = $("#pdfBtn"); b.disabled = true; b.textContent = "PDF 作成中…";
+  try {
+    const r = await fetch("/api/pdf", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: S.path, layout: $("#layout").value, frame: $("#frame").checked }) });
+    if (!r.ok) throw new Error(await r.text());
+    const { file } = await r.json();
+    const url = "/files/" + file.split("/").map(encodeURIComponent).join("/") + "?t=" + Date.now();
+    window.open(url, "_blank");
+    toast(`保存しました: ${file}`);
+  } catch (e) { toast("PDF を作れませんでした: " + e.message); }
+  finally { b.disabled = false; b.textContent = "PDF"; }
+});
+$("#ankiBtn").addEventListener("click", async () => {
+  await flush();
+  // ID の無いカードには振ってから書き出す（Anki で入れ直したときに重複させないため）
+  let lines = S.text.split("\n"), changed = false;
+  for (const c of parseFile(S.text).cards) {
+    if (c.id) continue;
+    const id = "c" + Math.random().toString(16).slice(2, 10);
+    lines[c.s] = lines[c.s].replace(/\s*\{([^}]*)\}\s*$/, (_, a) => ` {#${id} ${a}}`);
+    if (!lines[c.s].includes("#" + id)) lines[c.s] += ` {#${id}}`;
+    changed = true;
+  }
+  if (changed) { setText(lines.join("\n"), { now: true }); await flush(); }
+  const book = S.path.split("/").slice(-3)[0];
+  const cards = parseFile(S.text).cards.map(c => {
+    const sp = spec(c);
+    return { id: c.id, title: c.title, title_html: ReaderHTML.clean(md.renderInline(c.title),S.path), html: bodyHtml(c, sp, true), tags: (c.meta.tags || "").split(/\s+/).filter(Boolean), source: c.meta.source || "" };
+  });
+  const b = $("#ankiBtn"); b.disabled = true;
+  try {
+    const r = await fetch("/api/apkg", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: S.path, deck: `${book}::${S.fm.title || S.path.split("/").pop().replace(/\.md$/, "")}`, cards }) });
+    if (!r.ok) throw new Error(await r.text());
+    const j = await r.json();
+    const a = document.createElement("a");
+    a.href = "/files/" + j.file.split("/").map(encodeURIComponent).join("/");
+    a.download = j.file.split("/").pop();
+    a.click();
+    toast(`${j.file} を書き出しました（要約 ${j.basic} 枚・穴埋め ${j.cloze} 枚・図 ${j.media} 点）`);
+  } catch (e) { toast(".apkg を作れませんでした: " + e.message); }
+  finally { b.disabled = false; }
+});
+
+/** 印刷ページ: A4 に 2×2 で面付けするか、1 枚ずつ用紙サイズを合わせる */
+async function renderPrint() {
+  document.body.classList.add("print");
+  const r = await fetch(`/api/file?path=${encodeURIComponent(PRINT)}`);
+  const j = await r.json();
+  S.path = PRINT; S.text = j.text;
+  const p = parseFile(S.text); S.fm = p.fm; S.cards = p.cards;
+  const lay = params.get("layout") || "a4", framed = params.get("frame") === "1";
+  const sheets = $("#sheets");
+  const els = S.cards.map(c => { const el = cardEl(c); if (framed) el.classList.add("framed"); return el; });
+  const first = els[0] ? els[0]._spec : spec({ attrs: {} });
+  const style = document.createElement("style");
+  if (lay === "single") {
+    style.textContent = `@page{size:${first.W}mm ${first.H}mm;margin:0}`;
+    for (const el of els) {
+      const sh = document.createElement("div");
+      sh.className = "sheet"; sh.style.width = first.W + "mm"; sh.style.height = first.H + "mm";
+      sh.appendChild(el); sheets.appendChild(sh);
+    }
+  } else {
+    const land = first.orient === "landscape";
+    const PW = land ? 297 : 210, PH = land ? 210 : 297;
+    style.textContent = `@page{size:A4 ${land ? "landscape" : "portrait"};margin:0}`;
+    for (let i = 0; i < els.length; i += 4) {
+      const sh = document.createElement("div");
+      sh.className = "sheet"; sh.style.width = PW + "mm"; sh.style.height = PH + "mm";
+      // 切り離し線（A6 はちょうど 4 分割なので中央の十字がそのまま裁断位置になる）
+      sh.innerHTML = `<div class="cut" style="left:${PW / 2 - 0.05}mm;top:0;width:.1mm;height:${PH}mm"></div>
+        <div class="cut" style="top:${PH / 2 - 0.05}mm;left:0;height:.1mm;width:${PW}mm"></div>`;
+      els.slice(i, i + 4).forEach((el, k) => {
+        const slot = document.createElement("div");
+        slot.className = "slot";
+        Object.assign(slot.style, { left: (k % 2) * PW / 2 + "mm", top: Math.floor(k / 2) * PH / 2 + "mm", width: PW / 2 + "mm", height: PH / 2 + "mm" });
+        slot.appendChild(el); sh.appendChild(slot);
+      });
+      sheets.appendChild(sh);
+    }
+  }
+  document.head.appendChild(style);
+  await document.fonts.ready;
+  await Promise.all(els.map(fit));
+  // 日本語フォントは使う字の分だけ後から届くので、揃ってからもう一度合わせる
+  await document.fonts.ready;
+  await Promise.all(els.map(fit));
+  document.body.dataset.ready = "1";
+  if (params.get("auto") === "1") setTimeout(() => print(), 300);
+}
+
+// ------------------------------------------------------------ Claude
+const log = $("#log"), q = $("#q");
+const chatMd = markdownit({ html: false, breaks: true, linkify: true });
+const chatFence = chatMd.renderer.rules.fence;
+chatMd.renderer.rules.fence = (t, i, o, env, self) => {
+  if (t[i].info.trim() === "replace") { env.props.push(t[i].content.replace(/\n$/, "")); return `<div class="prop" data-i="${env.props.length - 1}"></div>`; }
+  return chatFence(t, i, o, env, self);
+};
+$("#model").value = lsGet("model", "");
+$("#model").addEventListener("change", e => lsSet("model", e.target.value));
+$("#newChat").addEventListener("click", () => { if (S.busy) S.ac.abort(); S.session = null; log.replaceChildren(); });
+const QUICK = {
+  fit: () => "このカードを、いまのサイズに収まるように要点を残して削った置換案をください。",
+  diagram: () => "このカードの図を Read で見て、nomnoml のテキスト図に描き直してください。画像の行をテキスト図に置き換えたカード全体を置換案として返してください。",
+  tidy: () => "1 枚 1 概念の要約カードとして整えてください（結論を先に、要点は箇条書き、必要な図は残す）。",
+  cloze: () => "覚えるべき語句を 2〜4 個選んで {{c1::…}} 形式の穴埋めにしたカード全体をください。",
+};
+document.querySelector(".quick").addEventListener("click", e => { const b = e.target.closest("button"); if (b) ask(QUICK[b.dataset.k]()); });
+q.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); send(); } });
+$("#send").addEventListener("click", () => S.busy ? S.ac.abort() : send());
+function send() { const t = q.value.trim(); if (!t || S.busy) return; q.value = ""; ask(t); }
+
+function cardContext(c) {
+  const f = curEl && curEl._fit, sp = spec(c);
+  const fitMsg = !f ? "" : f.over ? `いまは最小 ${sp.min}pt でも本文が ${Math.round(f.fill * 100)}% 溢れている。` : `いまは本文 ${f.fs}pt で収まっている（充填 ${Math.round(f.fill * 100)}%）。`;
+  return `カードファイル: ${S.path}（${c.s + 1}〜${c.e} 行目）\nカードの大きさ: ${SIZE_NAME[sp.size]} ${sp.orient === "landscape" ? "横" : "縦"}（本文域 ${(sp.W - 2 * sp.m).toFixed(0)}×${(sp.H - 2 * sp.m).toFixed(0)}mm、本文 ${sp.min}〜${sp.max}pt で自動調整）。${fitMsg}\n\n--- カード ---\n${c.raw}\n--- ここまで ---\n`;
+}
+async function ask(text) {
+  ReaderTerminal.choose("chat");
+  const c = S.cards[S.cur];
+  if (S.busy || !c) return;
+  sidePanel.show("claude");
+  const ctx = { path: S.path, id: c.id, s: c.s, raw: c.raw };
+  const u = document.createElement("div"); u.className = "m u"; u.textContent = `【${c.title}】 ${text}`; log.appendChild(u);
+  const el = document.createElement("div"); el.className = "m a";
+  el.innerHTML = `<div class="tls"></div><div class="body typing"></div>`; log.appendChild(el);
+  const body = el.querySelector(".body");
+  let out = "", raf = 0, done = false;
+  const paint = () => {
+    raf = 0;
+    const env = { props: [] };
+    body.innerHTML = chatMd.render(out, env);
+    body.querySelectorAll(".prop").forEach(p => fillProp(p, env.props[+p.dataset.i], ctx, done));
+    log.scrollTop = log.scrollHeight;
+  };
+  S.busy = true; S.ac = new AbortController(); $("#send").textContent = "停止";
+  try {
+    const r = await fetch("/api/ask", { method: "POST", headers: { "Content-Type": "application/json" }, signal: S.ac.signal,
+      body: JSON.stringify({ prompt: cardContext(c) + "\n" + text, session: S.session, model: $("#model").value, mode: "card", path: S.path }) });
+    if (!r.ok) throw new Error(await r.text());
+    const rd = r.body.getReader(), dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done: d } = await rd.read(); if (d) break;
+      buf += dec.decode(value, { stream: true });
+      let k;
+      while ((k = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, k); buf = buf.slice(k + 1); if (!line) continue;
+        const ev = JSON.parse(line);
+        if (ev.t === "session" || ev.t === "done") S.session = ev.id || ev.session || S.session;
+        if (ev.t === "text") { out += ev.text; if (!raf) raf = requestAnimationFrame(paint); }
+        if (ev.t === "tool") { const d2 = document.createElement("div"); d2.className = "tl"; d2.textContent = `🔍 ${ev.name} ${ev.arg || ""}`; el.querySelector(".tls").appendChild(d2); }
+        if (ev.t === "error") { const d2 = document.createElement("div"); d2.className = "err"; d2.textContent = ev.text; el.appendChild(d2); }
+      }
+    }
+  } catch (e) {
+    const d2 = document.createElement("div"); d2.className = "err"; d2.textContent = e.name === "AbortError" ? "停止しました" : e.message; el.appendChild(d2);
+  } finally {
+    S.busy = false; $("#send").textContent = "送信"; done = true; cancelAnimationFrame(raf); paint(); body.classList.remove("typing");
+  }
+}
+/** 置換案は、カードの見た目そのままで縮小表示する */
+async function fillProp(box, raw, ctx, ready) {
+  if (!ready) { box.innerHTML = `<div class="ph">置換案を作成中…</div>`; return; }
+  const pc = parseFile("## x\n").cards[0];
+  const fake = parseFile(raw.startsWith("## ") ? raw : `## ${S.cards[S.cur]?.title || "カード"}\n\n${raw}`).cards[0] || pc;
+  const el = cardEl(fake), sp = el._spec;
+  const k = 300 / (sp.W * PX_MM);
+  box.innerHTML = `<div class="ph">置換案（カード全体）</div><div class="pv"><div class="thumb" style="width:300px;height:${sp.H * PX_MM * k}px"></div></div>
+    <div class="pa"><button class="b pri" data-p="apply">適用</button><button class="b" data-p="copy">コピー</button><span class="fitro"></span></div>`;
+  el.style.transform = `scale(${k})`;
+  box.querySelector(".thumb").appendChild(el);
+  const f = await fit(el);
+  const ro = box.querySelector(".fitro");
+  ro.className = "fitro " + (f.over ? "bad" : cls(f.fs, 6.5, 6));
+  ro.textContent = f.over ? `まだ ${Math.round(f.fill * 100)}% 溢れ` : `本文 ${f.fs}pt で収まる`;
+  box.querySelector(".pa").addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.p === "copy") { navigator.clipboard.writeText(raw); toast("コピーしました"); }
+    if (b.dataset.p === "apply" && applyProp(ctx, raw)) { b.textContent = "適用済み"; b.disabled = true; }
+  });
+}
+function applyProp(ctx, raw) {
+  if (ctx.path !== S.path) { toast("別のファイルへの提案です"); return false; }
+  let i = S.cards.findIndex(c => (ctx.id && c.id === ctx.id) || c.raw === ctx.raw);
+  if (i < 0) { toast("元のカードが見つかりません"); return false; }
+  if (!raw.startsWith("## ")) raw = S.cards[i].raw.split("\n")[0] + "\n\n" + raw;
+  // 見出しの ID が落ちていたら戻す
+  if (ctx.id && !raw.split("\n")[0].includes("#" + ctx.id)) raw = raw.replace(/^(## .*?)(\s*\{[^}]*\})?\s*$/m, (_, h, a) => a ? `${h} ${a.replace("{", `{#${ctx.id} `)}` : `${h} {#${ctx.id}}`);
+  S.cur = i;
+  src._card = null;
+  replaceCard(i, raw.replace(/\n+$/, ""));
+  toast("置き換えました", "戻す", undo);
+  return true;
+}
+
+// ------------------------------------------------------------ そのほか
+let toastT = 0;
+function toast(msg, ...acts) {
+  const t = $("#toast");
+  t.innerHTML = `<span>${esc(msg)}</span>`;
+  for (let i = 0; i < acts.length; i += 2) {
+    const b = document.createElement("button"); b.textContent = acts[i];
+    const fn = acts[i + 1];
+    b.onclick = () => { fn(); t.style.display = "none"; };
+    t.appendChild(b);
+  }
+  t.style.display = "flex";
+  clearTimeout(toastT);
+  toastT = setTimeout(() => t.style.display = "none", acts.length ? 7000 : 3000);
+}
+// Web フォントが後から届いたら組み直す（文字幅が変わるので）
+let fontT = 0;
+document.fonts.addEventListener("loadingdone", () => { if (PRINT) return; clearTimeout(fontT); fontT = setTimeout(() => { list.replaceChildren(); renderAll(); }, 200); });
+
+const sidePanel = PRINT ? null : ReaderCardNotes.mount({onResize: applyZoom});
+(async function boot() {
+  await Reader.mountNav("cards");
+  if (PRINT) return renderPrint();
+  const all = await loadFiles();
+  const [h, cid] = location.hash.slice(1).split("&");
+  const hash = decodeURIComponent(h || "");
+  const firstSaved = S.books.flatMap(b => b.files.map(f => b.dir + "/" + f))[0];
+  const want = [hash, lsGet("last", "")].find(p => p && all.some(x => x.path === p)) || firstSaved || all[0]?.path;
+  if (want) await openFile(want, cid);
+  else {
+    $("#addCard").disabled = true;
+    $("#addFig").disabled = true;
+    $("#src").disabled = true;
+    status("保存先なし", "err");
+    toast("カードがありません。「＋ ファイル」で作成できます");
+  }
+  Reader.watchFocus("cards", () => {
+    const c = S.cards[S.cur];
+    const state = { path: S.path };
+    if (c) state.card = { id: c.id, title: c.title, start: c.s + 1, end: c.e };
+    // 編集欄には現在のカードだけがあるので、ファイルの行番号はカードの先頭から数える
+    if (c && document.activeElement === src && src.selectionEnd > src.selectionStart) {
+      const before = src.value.slice(0, src.selectionStart).split("\n").length - 1;
+      const text = src.value.slice(src.selectionStart, src.selectionEnd);
+      state.selection = { start: c.s + 1 + before, end: c.s + before + text.split("\n").length, text };
+    }
+    return state;
+  });
+  await ReaderTerminal.mount({flush, getContext() {
+    const card = S.cards[S.cur];
+    return {path:S.path,text:card ? cardContext(card) : "カードファイル: " + S.path};
+  }});
+})();
+</script>
+</body>
+</html>

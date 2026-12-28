@@ -1,0 +1,37 @@
+# Relative paths are resolved from this file, independent of the working directory.
+[server]
+host = "127.0.0.1"
+port = 8010
+
+[[libraries]]
+id = "books"
+path = "../../books"
+
+[folders]
+body = "book"
+notes = "notes"
+cards = "cards"
+figures = "figures"
+originals = "original"
+exports = "exports"
+
+# Override a folder for a specific item when needed:
+# [overrides."books/Another book"]
+# notes = "my-notes"
+# figures = "assets/images"
+
+# Slide images of this item are generated into assets/.
+[overrides."books/出張_考えるエンジンオンライン"]
+figures = "assets"
+
+[integrations]
+claude = "claude"
+chromium = "" # Automatic Windows / Scoop / Playwright detection when empty.
+
+[runtime]
+path = ".state"
+
+[terminal]
+# Empty starts integrations.claude inside PowerShell in the selected book's folder.
+# To open only a shell: command = ["pwsh", "-NoLogo"]
+command = []

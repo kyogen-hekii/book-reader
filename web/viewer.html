@@ -1,0 +1,717 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>本ビューワ</title>
+<script src="/assets/vendor/markdown-it.min.js"></script>
+<script src="/assets/vendor/purify.min.js"></script>
+<script src="/assets/html.js"></script>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📖</text></svg>">
+<style>
+:root{
+  --bg:#faf8f5; --fg:#22201d; --muted:#6b6560; --line:#e2ddd6;
+  --panel:#fffdfa; --accent:#8a5a2b; --mark:#ffe9a8; --mark-fg:#3a2f14;
+  --shadow:0 1px 3px rgba(0,0,0,.08),0 8px 24px rgba(0,0,0,.06);
+  --body-size:18px; --measure:38em;
+}
+:root[data-theme="dark"], html:where([data-theme="dark"]){
+  --bg:#16181c; --fg:#e5e2dd; --muted:#9a948c; --line:#2e3238;
+  --panel:#1d2025; --accent:#d8a15e; --mark:#4a3c17; --mark-fg:#ffe9a8;
+  --shadow:0 1px 3px rgba(0,0,0,.4),0 8px 24px rgba(0,0,0,.3);
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#16181c; --fg:#e5e2dd; --muted:#9a948c; --line:#2e3238;
+    --panel:#1d2025; --accent:#d8a15e; --mark:#4a3c17; --mark-fg:#ffe9a8;
+    --shadow:0 1px 3px rgba(0,0,0,.4),0 8px 24px rgba(0,0,0,.3);
+  }
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  background:var(--bg); color:var(--fg);
+  font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif;
+  -webkit-text-size-adjust:100%;
+}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:none}
+
+/* ---------------------------------------------------------------- 上部バー */
+#top{
+  position:sticky; top:0; z-index:30; display:flex; align-items:center; gap:.5rem;
+  padding:.55rem .75rem; padding-top:calc(.55rem + env(safe-area-inset-top));
+  background:color-mix(in srgb,var(--panel) 88%,transparent);
+  backdrop-filter:saturate(1.4) blur(12px);
+  border-bottom:1px solid var(--line);
+  font-family:system-ui,-apple-system,"Noto Sans JP",sans-serif;
+}
+#top .title{font-weight:600;font-size:.92rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+#top .title small{display:block;font-weight:400;color:var(--muted);font-size:.78rem}
+.iconbtn{
+  display:grid;place-items:center; width:2.2rem;height:2.2rem;border-radius:.55rem;
+  border:1px solid transparent; font-size:1.05rem; line-height:1; flex:none;
+}
+.iconbtn:hover{background:color-mix(in srgb,var(--fg) 8%,transparent)}
+.iconbtn[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:var(--accent)}
+
+/* ---------------------------------------------------------------- 目次 */
+#tocwrap{position:fixed;inset:0;z-index:40;display:none}
+#tocwrap[open]{display:block}
+#tocback{position:absolute;inset:0;background:rgba(0,0,0,.35)}
+#toc{
+  position:absolute;left:0;top:0;bottom:0;width:min(19rem,84vw);overflow-y:auto;
+  background:var(--panel);border-right:1px solid var(--line);box-shadow:var(--shadow);
+  padding:1rem .5rem calc(1rem + env(safe-area-inset-bottom));
+  font-family:system-ui,-apple-system,"Noto Sans JP",sans-serif;
+}
+#toc h2{font-size:.72rem;letter-spacing:.08em;color:var(--muted);margin:.8rem .75rem .3rem;text-transform:uppercase}
+#toc a{
+  display:block;padding:.45rem .75rem;border-radius:.4rem;text-decoration:none;
+  color:var(--fg);font-size:.88rem;line-height:1.45;
+}
+#toc a:hover{background:color-mix(in srgb,var(--fg) 7%,transparent)}
+#toc a.lv3{padding-left:1.6rem;font-size:.83rem;color:var(--muted)}
+#toc a.current{color:var(--accent);font-weight:600}
+
+/* ---------------------------------------------------------------- 本文 */
+main{max-width:var(--measure);margin:0 auto;padding:1.5rem 1.15rem 9rem;font-size:var(--body-size)}
+h1,h2,h3{font-family:system-ui,-apple-system,"Noto Sans JP",sans-serif;line-height:1.4;scroll-margin-top:4rem}
+h1{font-size:1.5em;margin:.6em 0 1.2em;padding-bottom:.4em;border-bottom:2px solid var(--accent)}
+h2{font-size:1.2em;margin:2.2em 0 .9em;color:var(--accent)}
+h3{font-size:1.02em;margin:1.9em 0 .7em}
+/* 手順リストや表の行を 1 ブロックに収めているので、改行はそのまま活かす */
+p{line-height:1.95;margin:0 0 1.35em;text-align:justify;white-space:pre-wrap}
+blockquote{margin:0 0 1.35em;padding:.7em 1em;border-left:3px solid var(--line);
+  color:var(--muted);font-size:.94em;line-height:1.85;white-space:pre-wrap}
+
+/* 表（画像化されていないので、キャプション付きの行データとして見せる） */
+.tablock{margin:1.8em 0;padding:.9em 1em;border:1px solid var(--line);
+  border-radius:.5rem;background:color-mix(in srgb,var(--fg) 3%,transparent)}
+.tablock > b{display:block;margin-bottom:.5em;font-size:.9em;
+  font-family:system-ui,-apple-system,"Noto Sans JP",sans-serif}
+.tabody{white-space:pre-wrap;line-height:1.85;font-size:.92em}
+
+figure{margin:2em 0;padding:0}
+figure img{
+  display:block;width:100%;height:auto;border-radius:.5rem;
+  background:#fff; border:1px solid var(--line);
+}
+figcaption{
+  margin-top:.6em;font-size:.84em;color:var(--muted);line-height:1.7;
+  font-family:system-ui,-apple-system,"Noto Sans JP",sans-serif;
+}
+figcaption b{color:var(--fg);display:block;margin-bottom:.25em;font-weight:600}
+/* [![アイコン](…)](リンク先)：アイコンだけを文字の大きさで出す */
+.imglink img{width:1.25em;height:auto;vertical-align:middle}
+
+/* 読み上げ中の文 */
+.htmlblock{line-height:1.9;margin:1.2em auto;overflow-wrap:anywhere}
+.htmlblock img{max-width:100%;height:auto}
+.htmlblock table{border-collapse:collapse;max-width:100%}
+.htmlblock th,.htmlblock td{border:1px solid var(--line);padding:.25em .5em}
+.htmlblock pre{white-space:pre-wrap;overflow:auto}
+.sent{border-radius:.2em;transition:background .12s}
+.sent.on{background:var(--mark);color:var(--mark-fg);box-shadow:0 0 0 .15em var(--mark)}
+body.speakable .sent{cursor:pointer}
+body.speakable .sent:hover{background:color-mix(in srgb,var(--mark) 45%,transparent)}
+
+/* 編集モード */
+body.editing .blk{
+  outline:1px dashed color-mix(in srgb,var(--accent) 45%,transparent);
+  outline-offset:.45rem;border-radius:.25rem;cursor:text;
+}
+body.editing .blk:hover{outline-style:solid}
+.editor{
+  width:100%;min-height:7em;padding:.8em;border-radius:.5rem;
+  border:2px solid var(--accent);background:var(--panel);color:var(--fg);
+  font-family:system-ui,-apple-system,"Noto Sans JP",sans-serif;
+  font-size:.94em;line-height:1.85;resize:vertical;
+}
+.edbar{display:flex;gap:.5rem;margin:.5rem 0 1.35em;font-family:system-ui,sans-serif}
+.edbar button{padding:.4rem .9rem;border-radius:.4rem;border:1px solid var(--line);font-size:.85rem}
+.edbar .ok{background:var(--accent);color:#fff;border-color:var(--accent)}
+
+/* ---------------------------------------------------------------- 再生バー */
+#player{
+  position:fixed;left:0;right:0;bottom:0;z-index:35;
+  display:flex;align-items:center;gap:.45rem;
+  padding:.55rem .75rem calc(.55rem + env(safe-area-inset-bottom));
+  background:color-mix(in srgb,var(--panel) 92%,transparent);
+  backdrop-filter:saturate(1.4) blur(12px);
+  border-top:1px solid var(--line);
+  font-family:system-ui,-apple-system,"Noto Sans JP",sans-serif;font-size:.8rem;
+}
+#player .grow{flex:1;min-width:0}
+#status{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+#player select{
+  max-width:8.5rem;padding:.3rem .4rem;border-radius:.4rem;
+  border:1px solid var(--line);background:var(--panel);font-size:.78rem;
+}
+#play{width:2.7rem;height:2.7rem;border-radius:50%;background:var(--accent);color:#fff;font-size:1.1rem}
+#bar{position:absolute;left:0;top:-2px;height:2px;background:var(--accent);width:0;transition:width .25s}
+
+.sheet{
+  position:fixed;inset:auto .75rem calc(4.6rem + env(safe-area-inset-bottom)) auto;z-index:36;
+  width:min(17rem,calc(100vw - 1.5rem));padding:.9rem;border-radius:.7rem;
+  background:var(--panel);border:1px solid var(--line);box-shadow:var(--shadow);
+  font-family:system-ui,-apple-system,"Noto Sans JP",sans-serif;font-size:.85rem;display:none;
+}
+.sheet[open]{display:block}
+.sheet label{display:block;margin:.7rem 0 .25rem;color:var(--muted);font-size:.76rem}
+.sheet input[type=range]{width:100%}
+.sheet select{width:100%;padding:.4rem;border-radius:.4rem;border:1px solid var(--line);background:var(--bg)}
+.row{display:flex;gap:.4rem}
+.row button{flex:1;padding:.45rem;border:1px solid var(--line);border-radius:.4rem;font-size:.8rem}
+.row button[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:var(--accent)}
+
+#toast{
+  position:fixed;left:50%;bottom:calc(5.2rem + env(safe-area-inset-bottom));transform:translateX(-50%);
+  z-index:50;padding:.55rem 1rem;border-radius:2rem;background:var(--fg);color:var(--bg);
+  font-family:system-ui,sans-serif;font-size:.82rem;opacity:0;pointer-events:none;transition:opacity .25s;
+}
+#toast.on{opacity:.95}
+
+@media (min-width:60rem){
+  #tocwrap{display:block;position:sticky;inset:auto;z-index:10}
+  #tocback{display:none}
+  #toc{position:fixed;top:3.2rem;bottom:0;box-shadow:none}
+  #tocbtn{display:none}
+  /* 目次のぶんを空けたうえで、残りの幅の中央に本文を置く */
+  main{max-width:none;padding-left:calc(min(19rem,84vw) + 1.15rem)}
+  main > *{max-width:var(--measure);margin-inline:auto}
+  #player{left:min(19rem,84vw)}
+}
+</style>
+<link rel="stylesheet" href="/assets/common.css">
+<script src="/assets/common.js"></script>
+</head>
+<body>
+
+<div id="top">
+  <button class="iconbtn" id="tocbtn" title="目次">☰</button>
+  <span class="title" id="booktitle">読み込み中…<small id="chaptitle"></small></span>
+  <button class="iconbtn" id="editbtn" title="編集モード" aria-pressed="false">✎</button>
+  <button class="iconbtn" id="savebtn" title="保存">💾</button>
+  <button class="iconbtn" id="setbtn" title="表示設定">Aa</button>
+</div>
+
+<div id="tocwrap"><div id="tocback"></div><nav id="toc"></nav></div>
+
+<main id="content"></main>
+
+<div class="sheet" id="settings">
+  <label>文字サイズ <span id="fsval"></span></label>
+  <input type="range" id="fontsize" min="14" max="26" step="1">
+  <label>テーマ</label>
+  <div class="row">
+    <button data-theme="auto" aria-pressed="false">自動</button>
+    <button data-theme="light" aria-pressed="false">明</button>
+    <button data-theme="dark" aria-pressed="false">暗</button>
+  </div>
+  <label>図の説明も読み上げる</label>
+  <div class="row">
+    <button data-desc="1" aria-pressed="false">する</button>
+    <button data-desc="0" aria-pressed="false">しない</button>
+  </div>
+</div>
+
+<div class="sheet" id="voicesheet">
+  <label>声</label>
+  <select id="voice"></select>
+  <label>速さ <span id="rateval"></span></label>
+  <input type="range" id="rate" min="0.5" max="2" step="0.05">
+  <label>高さ <span id="pitchval"></span></label>
+  <input type="range" id="pitch" min="0.5" max="1.5" step="0.05">
+</div>
+
+<div id="player">
+  <div id="bar"></div>
+  <button id="play" title="再生 / 一時停止">▶</button>
+  <button class="iconbtn" id="prev" title="前の文">⏮</button>
+  <button class="iconbtn" id="next" title="次の文">⏭</button>
+  <span class="grow"><span id="status">章を選んでください</span></span>
+  <button class="iconbtn" id="voicebtn" title="音声設定">🔊</button>
+</div>
+
+<div id="toast"></div>
+
+<script>
+"use strict";
+
+/* ============================================================ 状態 */
+const S = {
+  book:null, ci:0,           // 現在の章
+  sents:[], idx:-1,          // 読み上げ対象の文と現在位置
+  playing:false, editing:false, dirty:new Set(),
+  cfg:{ fontsize:18, theme:"auto", rate:1, pitch:1, voice:"", readDesc:true },
+  canSave:false,             // サーバに書き戻せるか
+};
+let LS = "reader:viewer:";
+const $ = s => document.querySelector(s);
+const bodyMd = markdownit({html:true, breaks:true});
+const bodyPath = () => S.book.item ? S.book.item+"/body/"+S.book.chapters[S.ci].file : null;
+
+function toast(msg){
+  const t = $("#toast"); t.textContent = msg; t.classList.add("on");
+  clearTimeout(toast._t); toast._t = setTimeout(()=>t.classList.remove("on"), 2200);
+}
+
+/* ============================================================ 設定の保存 */
+function loadCfg(){
+  try{ Object.assign(S.cfg, JSON.parse(localStorage.getItem(LS+"cfg")||"{}")); }catch(e){}
+  applyCfg();
+}
+function saveCfg(){ try{ localStorage.setItem(LS+"cfg", JSON.stringify(S.cfg)); }catch(e){} }
+function applyCfg(){
+  document.documentElement.style.setProperty("--body-size", S.cfg.fontsize+"px");
+  if(S.cfg.theme==="auto") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.setAttribute("data-theme", S.cfg.theme);
+  $("#fontsize").value = S.cfg.fontsize;  $("#fsval").textContent = S.cfg.fontsize+"px";
+  $("#rate").value = S.cfg.rate;          $("#rateval").textContent = S.cfg.rate.toFixed(2)+"倍";
+  $("#pitch").value = S.cfg.pitch;        $("#pitchval").textContent = S.cfg.pitch.toFixed(2);
+  document.querySelectorAll("[data-theme]").forEach(b =>
+    b.setAttribute("aria-pressed", String(b.dataset.theme===S.cfg.theme)));
+  document.querySelectorAll("[data-desc]").forEach(b =>
+    b.setAttribute("aria-pressed", String((b.dataset.desc==="1")===!!S.cfg.readDesc)));
+}
+
+/* ============================================================ 文分割 */
+// 読点では切らない。句点・感嘆・疑問と閉じ括弧までをひとまとまりにする。
+function sentences(text){
+  const out = [];
+  let buf = "";
+  for(const ch of text){
+    buf += ch;
+    if("。！？!?".includes(ch)) { out.push(buf); buf = ""; }
+    else if("」』）)".includes(ch) && /[。！？!?]$/.test(buf.slice(0,-1))) { out.push(buf); buf=""; }
+  }
+  if(buf.trim()) out.push(buf);
+  return out.filter(s => s.trim());
+}
+
+/* ============================================================ 描画 */
+function render(){
+  const ch = S.book.chapters[S.ci];
+  $("#booktitle").firstChild.nodeValue = S.book.title;
+  $("#chaptitle").textContent = ch.title;
+  document.title = ch.title + " — " + S.book.title;
+
+  const main = $("#content");
+  main.innerHTML = "";
+  S.sents = [];
+
+  ch.blocks.forEach((b, bi) => {
+    let el;
+    if(b.type === "heading"){
+      el = document.createElement("h" + Math.min(b.level, 6));
+      el.id = "h-" + b.id;
+      addSents(el, b.text, bi);
+    } else if(b.type === "figure"){
+      el = document.createElement("figure");
+      const img = document.createElement("img");
+      img.src = b.url || b.src; img.alt = b.caption; img.loading = "lazy";
+      img.onerror = () => { img.replaceWith(Object.assign(document.createElement("div"),
+        {className:"figmiss", textContent:"（画像未抽出）",
+         style:"padding:2rem;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:.5rem"})); };
+      const cap = document.createElement("figcaption");
+      const b1 = document.createElement("b"); b1.textContent = b.caption;
+      cap.append(b1);
+      el.append(img, cap);
+      // キャプションは常に、説明文は設定に応じて読み上げ対象にする
+      addSents(cap, b.caption, bi, b1);
+      if(b.desc){
+        const d = document.createElement("span");
+        cap.append(d);
+        if(S.cfg.readDesc) addSents(d, b.desc, bi);
+        else d.innerHTML = ReaderHTML.clean(bodyMd.renderInline(b.desc),bodyPath());
+      }
+    } else if(b.type === "link"){
+      el = document.createElement("p");
+      el.className = "imglink";
+      const a = document.createElement("a");
+      a.href = b.link || b.href; a.target = "_blank"; a.rel = "noopener";
+      a.title = b.caption || "画像を開く";
+      const img = document.createElement("img");
+      img.src = b.url || b.src; img.alt = b.caption || "画像を開く";
+      a.append(img); el.append(a);
+    } else if(b.type === "table"){
+      el = document.createElement("div");
+      el.className = "tablock";
+      const cap = document.createElement("b");
+      cap.innerHTML = ReaderHTML.clean(bodyMd.renderInline(b.caption),bodyPath());
+      const body = document.createElement("div");
+      body.className = "tabody";
+      el.append(cap, body);
+      addSents(body, b.text, bi);
+    } else if(b.type === "quote"){
+      el = document.createElement("blockquote");
+      addSents(el, b.text, bi);
+    } else if(b.type === "html" || b.type === "markdown"){
+      el = document.createElement("div"); el.className = "htmlblock";
+      addSents(el,b.text,bi,null,true);
+    } else {
+      el = document.createElement("p");
+      addSents(el, b.text, bi);
+    }
+    el.classList.add("blk");
+    el.dataset.bi = bi;
+    main.append(el);
+  });
+
+  buildToc();
+  S.idx = -1;
+  updateStatus();
+}
+
+// テキストを文ごとの span に割って、読み上げキューに積む
+function addSents(host, text, bi, replaceTarget, block = false){
+  const target = replaceTarget || host;
+  target.innerHTML = ReaderHTML.clean(block ? bodyMd.render(text) : bodyMd.renderInline(text),bodyPath());
+  const walker = document.createTreeWalker(target,NodeFilter.SHOW_TEXT), nodes=[];
+  while(walker.nextNode()) nodes.push(walker.currentNode);
+  let pending={text:"",els:[]}, parent=null;
+  const flush = () => {
+    if(!pending.els.length) return;
+    pending.els.forEach(el=>el.dataset.si=S.sents.length);
+    S.sents.push({text:pending.text,el:pending.els[0],els:pending.els,bi});
+    pending={text:"",els:[]};
+  };
+  for(const node of nodes){
+    if(node.parentElement.closest("pre,code,rt,rp,[hidden]")) continue;
+    if(!node.textContent.trim()){if(pending.els.length) pending.text+=node.textContent;continue;}
+    const blockParent=node.parentElement.closest("p,li,td,th,h1,h2,h3,h4,h5,h6,blockquote,div,summary");
+    if(blockParent!==parent){flush();parent=blockParent;}
+    const fragment = document.createDocumentFragment();
+    for(const s of node.textContent.match(/[\s\S]*?[。！？!?]+[」』）)]*|[\s\S]+$/g) || []){
+      const span = document.createElement("span");
+      span.className = "sent"; span.textContent = s;
+      fragment.append(span); pending.text+=s; pending.els.push(span);
+      if(/[。！？!?][」』）)]*$/.test(s.trim())) flush();
+    }
+    node.replaceWith(fragment);
+  }
+  flush();
+}
+
+function buildToc(){
+  const nav = $("#toc");
+  nav.innerHTML = "<h2>章</h2>";
+  S.book.chapters.forEach((c, i) => {
+    const a = document.createElement("a");
+    a.textContent = c.title; a.href = "#";
+    if(i === S.ci) a.className = "current";
+    a.onclick = e => { e.preventDefault(); openChapter(i); closeToc(); };
+    nav.append(a);
+  });
+  const heads = S.book.chapters[S.ci].blocks.filter(b => b.type==="heading" && b.level>=2);
+  if(heads.length){
+    nav.insertAdjacentHTML("beforeend", "<h2>この章の見出し</h2>");
+    heads.forEach(h => {
+      const a = document.createElement("a");
+      a.textContent = ReaderHTML.text(bodyMd.renderInline(h.text),bodyPath()); a.href = "#h-"+h.id;
+      a.className = h.level >= 3 ? "lv3" : "";
+      a.onclick = () => closeToc();
+      nav.append(a);
+    });
+  }
+}
+
+function openChapter(i){
+  stop();
+  S.ci = i;
+  render();
+  window.scrollTo(0,0);
+  try{ localStorage.setItem(LS+"chapter", String(i)); }catch(e){}
+}
+
+/* ============================================================ 読み上げ */
+const synth = window.speechSynthesis;
+let voices = [];
+
+function loadVoices(){
+  voices = (synth ? synth.getVoices() : []) || [];
+  // 日本語の声を先頭に寄せる
+  const ja = voices.filter(v => /^ja/i.test(v.lang));
+  const rest = voices.filter(v => !/^ja/i.test(v.lang));
+  voices = [...ja, ...rest];
+  const sel = $("#voice");
+  sel.innerHTML = "";
+  if(!voices.length){
+    sel.innerHTML = "<option>（この端末で利用可能な音声が見つかりません）</option>";
+    return;
+  }
+  voices.forEach((v,i) => {
+    const o = document.createElement("option");
+    o.value = v.voiceURI; o.textContent = `${v.name} (${v.lang})`;
+    sel.append(o);
+  });
+  const want = voices.find(v => v.voiceURI === S.cfg.voice) || ja[0] || voices[0];
+  if(want){ sel.value = want.voiceURI; S.cfg.voice = want.voiceURI; }
+}
+
+function currentVoice(){ return voices.find(v => v.voiceURI === S.cfg.voice) || null; }
+
+function highlight(i){
+  S.sents.forEach(s => s.els.forEach(el=>el.classList.remove("on")));
+  const s = S.sents[i];
+  if(!s) return;
+  s.els.forEach(el=>el.classList.add("on"));
+  const r = s.el.getBoundingClientRect();
+  // 画面外に出たときだけ追従する（読んでいる間の不要なスクロールを避ける）
+  if(r.top < 80 || r.bottom > innerHeight - 120){
+    s.el.scrollIntoView({block:"center", behavior:"smooth"});
+  }
+  $("#bar").style.width = ((i+1)/S.sents.length*100)+"%";
+  updateStatus();
+}
+
+function updateStatus(){
+  const n = S.sents.length;
+  $("#status").textContent = S.idx < 0
+    ? `${n} 文 — 再生ボタンか、文をタップ`
+    : `${S.idx+1} / ${n}`;
+}
+
+function speakFrom(i){
+  if(!synth){ toast("この端末は音声合成に対応していません"); return; }
+  synth.cancel();
+  S.idx = i;
+  S.playing = true;
+  $("#play").textContent = "⏸";
+  speakCurrent();
+}
+
+function speakCurrent(){
+  const s = S.sents[S.idx];
+  if(!s){ stop(); return; }
+  highlight(S.idx);
+  const u = new SpeechSynthesisUtterance(s.text);
+  const v = currentVoice();
+  if(v){ u.voice = v; u.lang = v.lang; } else { u.lang = "ja-JP"; }
+  u.rate = S.cfg.rate; u.pitch = S.cfg.pitch;
+  u.onend = () => {
+    if(!S.playing) return;
+    S.idx++;
+    if(S.idx < S.sents.length) speakCurrent();
+    else { stop(); toast("この章を読み終わりました"); }
+  };
+  u.onerror = ev => {
+    if(ev.error === "interrupted" || ev.error === "canceled") return;
+    S.playing = false; $("#play").textContent = "▶";
+    toast("読み上げに失敗しました: " + ev.error);
+  };
+  synth.speak(u);
+}
+
+function stop(){
+  S.playing = false;
+  if(synth) synth.cancel();
+  $("#play").textContent = "▶";
+  S.sents.forEach(s => s.els.forEach(el=>el.classList.remove("on")));
+}
+
+function togglePlay(){
+  if(!synth){ toast("この端末は音声合成に対応していません"); return; }
+  if(S.playing){
+    S.playing = false; synth.cancel();     // pause() は端末差が大きいので使わない
+    $("#play").textContent = "▶";
+  } else {
+    speakFrom(S.idx < 0 ? 0 : S.idx);
+  }
+}
+
+// Chrome は長時間の読み上げを勝手に止めるので、定期的に小突いて維持する
+setInterval(() => {
+  if(S.playing && synth && !synth.paused && synth.speaking){ synth.pause(); synth.resume(); }
+}, 10000);
+
+/* ============================================================ 編集 */
+function openEditor(el, bi){
+  if(el.querySelector(".editor")) return;
+  const b = S.book.chapters[S.ci].blocks[bi];
+  if(b.type === "link") return;   // リンク付きアイコンは書き換える文がない
+  const field = b.type === "figure" ? "desc" : "text";
+  const original = b[field] || "";
+
+  const ta = document.createElement("textarea");
+  ta.className = "editor"; ta.value = original;
+  const bar = document.createElement("div");
+  bar.className = "edbar";
+  const ok = document.createElement("button"); ok.className="ok"; ok.textContent="適用";
+  const ng = document.createElement("button"); ng.textContent="取消";
+  bar.append(ok, ng);
+
+  const keep = el.cloneNode(true);
+  el.replaceChildren(ta, bar);
+  ta.focus();
+  ta.setSelectionRange(0, 0);   // 末尾までスクロールした状態で開かないように
+  ta.scrollTop = 0;
+
+  const close = () => { el.replaceWith(keep); render(); };
+  ng.onclick = close;
+  ok.onclick = () => {
+    b[field] = ta.value.trim();
+    S.dirty.add(S.ci);
+    persistLocal();
+    render();
+    toast("変更を反映しました（未保存）");
+  };
+  ta.onkeydown = e => {
+    if(e.key === "Escape") close();
+    if(e.key === "Enter" && (e.metaKey || e.ctrlKey)) ok.click();
+  };
+}
+
+/* ============================================================ 保存 */
+function draftKey(){ return "reader:viewer:drafts:" + (S.book.item || S.book.title); }
+function persistLocal(){
+  try {
+    const drafts = [...S.dirty].map(i => ({id:S.book.chapters[i].id, mtime:S.book.chapters[i].mtime, blocks:S.book.chapters[i].blocks}));
+    if (drafts.length) localStorage.setItem(draftKey(), JSON.stringify(drafts));
+    else localStorage.removeItem(draftKey());
+  } catch(e) { toast("ブラウザへの保存に失敗しました"); }
+}
+function restoreLocal(){
+  try {
+    const drafts = JSON.parse(localStorage.getItem(draftKey()) || "[]");
+    let restored = false;
+    for (const draft of drafts) {
+      const i = S.book.chapters.findIndex(chapter => chapter.id === draft.id && chapter.mtime === draft.mtime);
+      if (i >= 0 && Array.isArray(draft.blocks)) { S.book.chapters[i].blocks = draft.blocks; S.dirty.add(i); restored = true; }
+    }
+    return restored;
+  } catch(e) { return false; }
+}
+
+async function saveToServer(){
+  if(!S.canSave){
+    toast("ブラウザ内に保存しました（サーバ未接続）");
+    persistLocal();
+    return;
+  }
+  const targets = S.dirty.size ? [...S.dirty] : [S.ci];
+  let ok = 0;
+  for(const i of targets){
+    const c = S.book.chapters[i];
+    try{
+      const r = await fetch("/api/chapter/" + encodeURIComponent(c.id) + "?item=" + encodeURIComponent(S.book.item), {
+        method:"PUT", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({meta:c.meta, blocks:c.blocks, mtime:c.mtime}),
+      });
+      if(!r.ok) throw new Error(await r.text());
+      c.mtime = (await r.json()).mtime;
+      ok++;
+    }catch(e){
+      toast("保存に失敗: " + c.title + " — " + e.message);
+      return;
+    }
+  }
+  S.dirty.clear();
+  persistLocal();
+  toast(`${ok} 章をファイルに保存しました`);
+}
+
+/* ============================================================ 起動 */
+async function boot(){
+  await Reader.mountNav("viewer");
+  LS += Reader.item + ":";
+  loadCfg();
+
+  // 埋め込み版（単一 HTML）ならそれを、そうでなければサーバから取る
+  if(window.__BOOK__){ S.book = window.__BOOK__; }
+  else {
+    try{
+      const r = await fetch(Reader.listUrl("book"));
+      if(!r.ok) throw new Error(r.status);
+      S.book = await r.json();
+      S.canSave = true;
+    }catch(e){
+      $("#content").innerHTML =
+        "<p>本のデータを読み込めませんでした。<br><code>python tools/reader/app.py</code> で起動しているか確認してください。</p>";
+      return;
+    }
+  }
+
+  if (!S.book.chapters.length) { $("#content").textContent = "本文がありません。ノート・カードは上のリンクから開けます。"; return; }
+  const hadEdits = restoreLocal();
+  try{ S.ci = Math.min(+localStorage.getItem(LS+"chapter") || 0, S.book.chapters.length-1); }catch(e){}
+  render();
+  if(S.canSave) Reader.watchFocus("viewer", () => {
+    const ch = S.book.chapters[S.ci];
+    const state = {path:`${S.book.item}/body/${ch.file}`, chapter:ch.title};
+    const text = getSelection().toString().trim();
+    if(text) state.selection = {text};
+    if(S.idx >= 0 && S.sents[S.idx]) state.reading = S.sents[S.idx].text;
+    return state;
+  });
+  if(hadEdits) toast("ブラウザに保存した編集を復元しました");
+  if(!S.canSave && !window.__BOOK__) toast("閲覧のみ（保存はブラウザ内）");
+
+  if(synth){
+    loadVoices();
+    synth.addEventListener?.("voiceschanged", loadVoices);
+  } else {
+    $("#status").textContent = "この端末は音声合成に対応していません";
+  }
+}
+
+/* ---------------------------------------------------------------- 操作 */
+$("#tocbtn").onclick = () => $("#tocwrap").setAttribute("open","");
+$("#tocback").onclick = closeToc;
+function closeToc(){ if(innerWidth < 960) $("#tocwrap").removeAttribute("open"); }
+
+$("#play").onclick = togglePlay;
+$("#prev").onclick = () => speakFrom(Math.max(0, S.idx-1));
+$("#next").onclick = () => speakFrom(Math.min(S.sents.length-1, S.idx+1));
+
+$("#content").addEventListener("click", e => {
+  const blk = e.target.closest(".blk");
+  if(S.editing && blk){ openEditor(blk, +blk.dataset.bi); return; }
+  const sp = e.target.closest(".sent");
+  if(sp) speakFrom(+sp.dataset.si);
+});
+
+$("#editbtn").onclick = e => {
+  S.editing = !S.editing;
+  if(S.editing) stop();   // 読み上げ中のハイライトを編集画面に持ち込まない
+  document.body.classList.toggle("editing", S.editing);
+  document.body.classList.toggle("speakable", !S.editing);
+  e.currentTarget.setAttribute("aria-pressed", String(S.editing));
+  toast(S.editing ? "編集モード：段落をタップして書き換え" : "閲覧モード");
+};
+$("#savebtn").onclick = saveToServer;
+
+const toggleSheet = id => {
+  const el = $(id);
+  document.querySelectorAll(".sheet").forEach(s => { if(s!==el) s.removeAttribute("open"); });
+  el.toggleAttribute("open");
+};
+$("#setbtn").onclick = () => toggleSheet("#settings");
+$("#voicebtn").onclick = () => toggleSheet("#voicesheet");
+
+$("#fontsize").oninput = e => { S.cfg.fontsize = +e.target.value; applyCfg(); saveCfg(); };
+$("#rate").oninput = e => { S.cfg.rate = +e.target.value; applyCfg(); saveCfg(); };
+$("#pitch").oninput = e => { S.cfg.pitch = +e.target.value; applyCfg(); saveCfg(); };
+$("#voice").onchange = e => { S.cfg.voice = e.target.value; saveCfg(); };
+document.querySelectorAll("[data-theme]").forEach(b =>
+  b.onclick = () => { S.cfg.theme = b.dataset.theme; applyCfg(); saveCfg(); });
+document.querySelectorAll("[data-desc]").forEach(b =>
+  b.onclick = () => { S.cfg.readDesc = b.dataset.desc==="1"; applyCfg(); saveCfg(); render(); });
+
+document.addEventListener("keydown", e => {
+  if(e.target.matches("textarea,input,select")) return;
+  if(e.key === " "){ e.preventDefault(); togglePlay(); }
+  if(e.key === "ArrowRight") $("#next").click();
+  if(e.key === "ArrowLeft") $("#prev").click();
+});
+window.addEventListener("beforeunload", e => {
+  if(S.dirty.size){ e.preventDefault(); e.returnValue = ""; }
+});
+
+document.body.classList.add("speakable");
+boot();
+</script>
+</body>
+</html>

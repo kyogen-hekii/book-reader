@@ -1,0 +1,29 @@
+/* Card selection stays in #list; the reference and Claude share one column. */
+#side{display:none;border-left:1px solid var(--line);background:var(--panel);grid-template-rows:auto minmax(0,1fr);min-width:0;min-height:0}
+body.ai #side{display:grid}
+body.terminal-mode:not(.ai) #app{--aiw:0px}
+body.ai.note-reference #app{--aiw:clamp(340px,30vw,500px)}
+body.note-reference .ptools .seg{flex-shrink:0}
+#side > [hidden]{display:none!important}
+#side #ai{border-left:0;min-width:0}
+.sidehead{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--line)}
+.sidehead #closeSide{border:0;background:none;padding:0 5px;font-size:18px;color:var(--muted)}
+#reference{display:grid;grid-template-rows:auto minmax(0,1fr);min-height:0;min-width:0}
+.reference-controls{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line)}
+#referenceFile{flex:1;width:0;min-width:0;background:var(--field);border:1px solid var(--line);border-radius:5px;padding:4px 6px;font-size:13px}
+#referenceOpen{color:var(--muted);font-size:12px;white-space:nowrap}
+#referenceBody{overflow:auto;overflow-anchor:none;min-height:0;padding:12px 18px 32px;font-size:14px;line-height:1.9;overflow-wrap:anywhere}
+#referenceBody > :first-child{margin-top:0}
+#referenceBody h1{font-size:1.4em;line-height:1.5}
+#referenceBody h2{font-size:1.2em;line-height:1.5;margin-top:1.4em;border-bottom:1px solid var(--line);padding-bottom:.2em}
+#referenceBody h3,#referenceBody h4{font-size:1.05em;line-height:1.6}
+#referenceBody img{display:block;max-width:100%;height:auto;margin:.6em auto;background:#fff}
+#referenceBody pre{background:var(--bg);border-radius:5px;padding:8px 10px;white-space:pre-wrap;overflow:auto;font-size:12px;line-height:1.6}
+#referenceBody code{font-family:ui-monospace,"Cascadia Mono","BIZ UDGothic",monospace;background:var(--bg);font-size:.92em}
+#referenceBody blockquote{margin:.6em 0;padding:0 12px;border-left:3px solid var(--line);color:var(--muted)}
+#referenceBody table{border-collapse:collapse;max-width:100%;font-size:13px}
+#referenceBody th,#referenceBody td{border:1px solid var(--line);padding:4px 8px}
+#referenceBody ul,#referenceBody ol{padding-left:1.6em}
+#referenceBody a{color:var(--accent)}
+#referenceBody hr{border:0;border-top:1px solid var(--line)}
+.reference-empty{color:var(--muted);font-size:13px}
