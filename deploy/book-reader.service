@@ -1,7 +1,7 @@
 [Unit]
 Description=Book reader (books, notes and cards)
 After=network.target
-RequiresMountsFor=/srv/data/book-reader
+RequiresMountsFor=/srv/data
 
 [Service]
 User=museg

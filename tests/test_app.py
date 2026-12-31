@@ -434,9 +434,13 @@ class DeploymentTests(unittest.TestCase):
         cfg = config.load(config.APP_DIR / "config.debian.toml")
         self.assertEqual((cfg.host, cfg.port), ("0.0.0.0", 8010))
         if os.name != "nt":
-            self.assertEqual([(lib.id, str(lib.path)) for lib in cfg.libraries], [("books", "/srv/data/book-reader/books")])
+            self.assertEqual([(lib.id, str(lib.path)) for lib in cfg.libraries], [("books", "/srv/data/books")])
+            self.assertEqual([(place.id, str(place.path)) for place in cfg.staging], [("raw_books", "/srv/data/raw_books")])
+            self.assertEqual(str(cfg.manage_file), "/srv/data/管理表.json")
         original = config.load(config.APP_DIR / "config.toml")
         self.assertEqual((cfg.folders, cfg.overrides), (original.folders, original.overrides))
+        self.assertEqual(([place.id for place in cfg.staging], cfg.materials),
+                         ([place.id for place in original.staging], original.materials))
 
     @unittest.skipIf(os.name == "nt", "Linux install locations")
     def test_chromium_is_found_outside_path(self):

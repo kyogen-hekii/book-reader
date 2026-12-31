@@ -7,9 +7,11 @@ port = 8010
 # それ以外の名前で開くときに追加する。例: Tailscale のフルネーム
 # allowed_hosts = ["macbook-12.example.ts.net"]
 
+# 本のデータは Samba の data 共有（Windows からは \\macbook-12\data）に置く。
+# 共有の場所が /srv/data でなければ、以下の /srv/data をすべて直す（deploy/README-debian.md の 3）。
 [[libraries]]
 id = "books" # カードやブラウザの保存内容が参照するので、Windows 側の設定と同じ id にする。
-path = "/srv/data/book-reader/books"
+path = "/srv/data/books"
 
 [folders]
 body = "book"
@@ -25,12 +27,12 @@ figures = "assets"
 
 # 管理表（/manage）。OCR 待ちの本（raw_books）も、リーダーでは開かずに一覧だけに並べる。
 [manage]
-file = "/srv/data/book-reader/管理表.json"
+file = "/srv/data/管理表.json"
 materials = ["pdf", "capture", "scan", "img", "audio"]
 
 [[manage.staging]]
 id = "raw_books"
-path = "/srv/data/book-reader/raw_books"
+path = "/srv/data/raw_books"
 
 [integrations]
 claude = "claude"
