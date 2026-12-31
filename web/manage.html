@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>管理表 - 読書アプリ</title>
+<script src="/assets/common.js"></script>
+<style>
+:root{color-scheme:light dark;--bg:#f4f5f7;--panel:#fff;--ink:#20252b;--muted:#687382;--line:#d9dfe7;--accent:#285986;--stage:#7a4d0b;--stage-bg:#fbefdc;--warn:#a3341f;--row:#f8f9fb}
+@media(prefers-color-scheme:dark){:root{--bg:#161b21;--panel:#222932;--ink:#e5eaf0;--muted:#acb7c4;--line:#3b4654;--accent:#a1cafa;--stage:#f1c27d;--stage-bg:#3a2e1c;--warn:#ff9c87;--row:#262e38}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 system-ui,"Yu Gothic UI",sans-serif}
+main{max-width:1440px;margin:0 auto;padding:28px 16px}
+.top{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}h1{font-size:24px;margin:0}
+.top a{color:var(--accent);text-decoration:none}#summary{color:var(--muted);margin:6px 0 16px}
+#warn{color:var(--warn);margin:0 0 12px}#warn:empty{display:none}
+.filters{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+input,select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:5px 8px}
+.filters input{flex:1 1 220px;min-width:0}#shown{color:var(--muted);font-size:13px}
+.wrap{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+table{border-collapse:collapse;width:100%;min-width:980px}
+th,td{padding:7px 9px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+thead th{position:sticky;top:0;background:var(--panel);z-index:1;white-space:nowrap}
+th button{all:unset;cursor:pointer;font-weight:600}th button:focus-visible{outline:2px solid var(--accent)}
+th[aria-sort=ascending] button::after{content:" ▲";font-size:10px}th[aria-sort=descending] button::after{content:" ▼";font-size:10px}
+tbody tr:nth-child(even){background:var(--row)}tbody tr.saving{opacity:.55}
+td.title{min-width:220px}td.title a{color:var(--accent);text-decoration:none}td.title a:hover{text-decoration:underline}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}td.zero{color:var(--muted)}
+td.memo{min-width:220px}td.memo input{width:100%}td select{max-width:150px}
+.badge{display:inline-block;font-size:12px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);margin:1px 4px 1px 0;white-space:nowrap}
+.badge.staging{color:var(--stage);background:var(--stage-bg);border-color:transparent}.badge.missing{color:var(--warn);border-color:var(--warn)}
+.auto{color:var(--muted)}#message{min-height:1.5em;margin-top:12px;color:var(--muted)}
+</style>
+</head>
+<body><main>
+<div class="top"><h1>管理表</h1><a href="/">一覧へ</a></div>
+<p id="summary">読み込み中…</p>
+<p id="warn" role="alert"></p>
+<div class="filters">
+  <input id="search" type="search" placeholder="書名・メモで絞り込み" aria-label="書名・メモで絞り込み">
+  <select id="place" aria-label="置き場で絞り込み"></select>
+  <select id="state" aria-label="状態で絞り込み"></select>
+  <span id="shown"></span>
+</div>
+<div class="wrap"><table><thead><tr id="head"></tr></thead><tbody id="rows"></tbody></table></div>
+<p id="message" role="status"></p>
+</main>
+<script>
+(() => {
+  const $ = selector => document.querySelector(selector);
+  const message = $("#message");
+  const state = {data: null, sort: {key: "title", dir: 1}, queue: Promise.resolve()};
+  const effective = row => row.status || row.auto;
+  const el = (tag, props = {}, ...children) => {
+    const node = Object.assign(document.createElement(tag), props); node.append(...children); return node;
+  };
+  const kindOf = id => state.data.places.find(place => place.id === id)?.kind;
+  const priorityRank = row => ({"高": 0, "中": 1, "低": 2})[row.priority] ?? 3;
+
+  const columns = () => [
+    {key: "title", label: "書名", value: row => row.title},
+    {key: "places", label: "置き場", value: row => row.places.join(" ")},
+    {key: "status", label: "状態", value: effective},
+    {key: "priority", label: "優先度", value: priorityRank},
+    ...[["body", "本文"], ["notes", "ノート"], ["cards", "カード"], ["figures", "図"]]
+      .map(([key, label]) => ({key, label, count: true})),
+    ...state.data.materials.map(name => ({key: name, label: name, count: true})),
+    {key: "memo", label: "メモ", value: row => row.memo},
+  ];
+
+  function fillFilters() {
+    const keep = select => select.value;
+    const place = $("#place"), status = $("#state"), before = [keep(place), keep(status)];
+    place.replaceChildren(el("option", {value: "", textContent: "置き場: すべて"}));
+    for (const p of state.data.places) place.append(el("option", {value: "in:" + p.id, textContent: p.id + " にある"}));
+    if (state.data.places.length > 1) place.append(el("option", {value: "both", textContent: "複数の置き場にある"}));
+    place.append(el("option", {value: "none", textContent: "見つからない"}));
+    status.replaceChildren(el("option", {value: "", textContent: "状態: すべて"}));
+    for (const s of state.data.statuses) status.append(el("option", {value: s, textContent: s}));
+    [place.value, status.value] = before;
+  }
+
+  function summary() {
+    const rows = state.data.rows, count = test => rows.filter(test).length;
+    const parts = [`全 ${rows.length} 冊`];
+    for (const p of state.data.places) parts.push(`${p.id} ${count(row => row.places.includes(p.id))}`);
+    if (state.data.places.length > 1) parts.push(`複数 ${count(row => row.places.length > 1)}`);
+    for (const s of state.data.statuses) { const n = count(row => effective(row) === s); if (n) parts.push(`${s} ${n}`); }
+    $("#summary").textContent = parts.join(" ／ ");
+    const missing = state.data.places.filter(p => !p.exists).map(p => p.id);
+    $("#warn").textContent = missing.length ? `置き場が見つかりません: ${missing.join("、")}（config.toml を確認してください）` : "";
+  }
+
+  function visible() {
+    const words = $("#search").value.trim().toLowerCase(), place = $("#place").value, status = $("#state").value;
+    return state.data.rows.filter(row =>
+      (!words || (row.title + " " + row.memo).toLowerCase().includes(words)) &&
+      (!status || effective(row) === status) &&
+      (!place || (place === "both" ? row.places.length > 1 : place === "none" ? !row.places.length
+        : row.places.includes(place.slice(3)))));
+  }
+
+  function sorted(rows) {
+    const column = columns().find(c => c.key === state.sort.key) || columns()[0];
+    const value = column.count ? row => row.counts[column.key] ?? 0 : column.value;
+    return [...rows].sort((a, b) => {
+      const x = value(a), y = value(b);
+      const order = typeof x === "number" ? x - y : String(x).localeCompare(String(y), "ja");
+      return (order || a.title.localeCompare(b.title, "ja")) * state.sort.dir;
+    });
+  }
+
+  function header() {
+    const head = $("#head"); head.replaceChildren();
+    for (const column of columns()) {
+      const th = el("th", {className: column.count ? "num" : ""});
+      if (column.key === state.sort.key) th.setAttribute("aria-sort", state.sort.dir > 0 ? "ascending" : "descending");
+      th.append(el("button", {type: "button", textContent: column.label, onclick: () => {
+        state.sort = {key: column.key, dir: column.key === state.sort.key ? -state.sort.dir : (column.count ? -1 : 1)};
+        render();
+      }}));
+      head.append(th);
+    }
+  }
+
+  function detail(row) {
+    return Object.entries(row.detail).map(([place, counts]) =>
+      place + ": " + Object.entries(counts).filter(([, n]) => n).map(([key, n]) => `${key} ${n}`).join("、")).join("\n");
+  }
+
+  function choice(label, options, value, onchange) {
+    const select = el("select", {onchange: () => onchange(select.value)});
+    select.setAttribute("aria-label", label);
+    for (const [v, text] of options) select.append(el("option", {value: v, textContent: text}));
+    select.value = value;
+    return select;
+  }
+
+  function render() {
+    header();
+    const body = $("#rows"); body.replaceChildren();
+    const rows = sorted(visible());
+    for (const row of rows) {
+      const tr = el("tr");
+      const title = el("td", {className: "title", title: detail(row)});
+      title.append(row.item ? el("a", {href: Reader.url("viewer", row.item), textContent: row.title}) : row.title);
+      const places = el("td");
+      if (!row.places.length) places.append(el("span", {className: "badge missing", textContent: "見つからない"}));
+      for (const p of row.places) places.append(el("span", {className: "badge" + (kindOf(p) === "staging" ? " staging" : ""), textContent: p}));
+      const status = choice(`${row.title} の状態`, [["", `自動（${row.auto}）`], ...state.data.statuses.map(s => [s, s])],
+        row.status, value => { row.status = value; status.classList.toggle("auto", !value); save(row, tr); });
+      status.classList.toggle("auto", !row.status);
+      const priority = choice(`${row.title} の優先度`, [["", "—"], ...state.data.priorities.map(p => [p, p])],
+        row.priority, value => { row.priority = value; save(row, tr); });
+      const memo = el("input", {type: "text", value: row.memo, maxLength: 1000, onchange: () => { row.memo = memo.value; save(row, tr); }});
+      memo.setAttribute("aria-label", `${row.title} のメモ`);
+      tr.append(title, places, el("td", {}, status), el("td", {}, priority));
+      for (const column of columns().filter(c => c.count)) {
+        const n = row.counts[column.key] ?? 0;
+        tr.append(el("td", {className: "num" + (n ? "" : " zero"), textContent: n ? n.toLocaleString() : "–"}));
+      }
+      tr.append(el("td", {className: "memo"}, memo));
+      body.append(tr);
+    }
+    $("#shown").textContent = `${rows.length} 件を表示`;
+  }
+
+  function save(row, tr) {
+    tr.classList.add("saving");
+    state.queue = state.queue.then(async () => {
+      const response = await fetch("/api/manage", {method: "PUT", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({title: row.title, mtime: state.data.mtime,
+          fields: {status: row.status, priority: row.priority, memo: row.memo}})});
+      if (response.status === 409) {
+        await load();
+        message.textContent = "ほかの画面で管理表が更新されていたので、読み込み直しました。もう一度入力してください。";
+        return;
+      }
+      if (!response.ok) throw new Error(await response.text());
+      state.data.mtime = (await response.json()).mtime;
+      tr.classList.remove("saving"); summary();
+      message.textContent = `保存しました: ${row.title}`;
+    }).catch(error => { tr.classList.remove("saving"); message.textContent = "保存に失敗しました: " + error.message; });
+  }
+
+  async function load() {
+    state.data = await Reader.request("/api/manage");
+    fillFilters(); summary(); render();
+  }
+
+  for (const selector of ["#search", "#place", "#state"]) $(selector).addEventListener("input", render);
+  load().catch(error => { $("#summary").textContent = ""; message.textContent = "読み込みに失敗しました: " + error.message; });
+})();
+</script></body></html>

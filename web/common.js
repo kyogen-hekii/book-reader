@@ -49,6 +49,7 @@ window.Reader = (() => {
       if (query.has("print")) return;
       const nav = document.createElement("nav"); nav.className = "reader-nav"; nav.setAttribute("aria-label", "読書アプリ");
       const home = document.createElement("a"); home.href = "/"; home.textContent = "一覧"; nav.append(home);
+      const manage = document.createElement("a"); manage.href = "/manage"; manage.textContent = "管理表"; nav.append(manage);
       const select = document.createElement("select"); select.title = "開く対象"; select.setAttribute("aria-label", "開く対象");
       for (const item of api.items) {
         const option = document.createElement("option"); option.value = item.id; option.textContent = item.title;

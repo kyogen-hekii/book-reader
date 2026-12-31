@@ -57,9 +57,19 @@ originals = "source"
 exports = "output"
 [overrides."external/empty"]
 notes = "different-notes"
+[manage]
+file = "../manage/管理表.json"
+materials = ["pdf", "capture"]
+[[manage.staging]]
+id = "raw"
+path = "../raw"
 [runtime]
 path = "state"
 ''', encoding="utf-8")
+        for name in ("日本語の本/capture/0001.png", "未処理の本/pdf/01.pdf", "未処理の本/pdf/.hidden/x.pdf"):
+            (self.root / "raw" / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / "raw" / name).write_bytes(b"x")
+        self.manage_file = self.root / "manage/管理表.json"
         self.store = Store(config.load(self.cfg_path))
         self.server = app.Server(("127.0.0.1", 0), self.store)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -96,6 +106,43 @@ path = "state"
         self.assertEqual(len(data["items"]), 2)
         self.assertEqual(next(x for x in data["items"] if x["id"] == self.item_id)["counts"]["notes"], 1)
         self.assertEqual(self.request("/api/book?" + urlencode({"item": "external/empty"}))[1]["chapters"], [])
+
+    def test_manage_table_merges_places_and_saves_hand_entered_fields(self):
+        self.assertEqual(self.request("/manage")[0], 200)
+        status, data = self.request("/api/manage")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(self.request("/api/items")[1]["items"]), 2)
+        rows = {row["title"]: row for row in data["rows"]}
+        both, raw = rows["日本語の本"], rows["未処理の本"]
+        self.assertEqual((both["places"], both["item"], both["auto"]), (["external", "raw"], self.item_id, "OCR済み"))
+        self.assertEqual((both["counts"]["notes"], both["counts"]["capture"], both["detail"]["raw"]["capture"]), (1, 1, 1))
+        self.assertEqual((raw["places"], raw["item"], raw["auto"], raw["counts"]["pdf"]), (["raw"], None, "OCR待ち", 1))
+        self.assertIsNone(data["mtime"])
+        fields = {"status": "OCR中", "priority": "高", "memo": " 先に読む "}
+        status, saved = self.request("/api/manage", "PUT", {"title": "未処理の本", "fields": fields, "mtime": None})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.request("/api/manage", "PUT", {"title": "未処理の本", "fields": fields, "mtime": None})[0], 409)
+        stored = json.loads(self.manage_file.read_text(encoding="utf-8"))["books"]["未処理の本"]
+        self.assertEqual((stored["status"], stored["priority"], stored["memo"]), ("OCR中", "高", "先に読む"))
+        for bad in ({"title": "ない本", "fields": fields}, {"title": "未処理の本", "fields": {**fields, "status": "不明"}},
+                    {"title": "未処理の本", "fields": {**fields, "extra": "x"}}):
+            self.assertEqual(self.request("/api/manage", "PUT", {**bad, "mtime": saved["mtime"]})[0], 400)
+        self.assertEqual(self.request("/api/manage", "PUT", {"title": "未処理の本", "fields": fields, "mtime": saved["mtime"]},
+                                      {"Origin": "https://example.com"})[0], 403)
+        # A renamed folder keeps its row until the entry is cleared.
+        (self.root / "raw/未処理の本").rename(self.root / "raw/改名した本")
+        rows = {row["title"]: row for row in self.request("/api/manage")[1]["rows"]}
+        self.assertEqual((rows["未処理の本"]["places"], rows["未処理の本"]["status"]), ([], "OCR中"))
+        cleared = {"status": "", "priority": "", "memo": ""}
+        self.assertEqual(self.request("/api/manage", "PUT", {"title": "未処理の本", "fields": cleared, "mtime": saved["mtime"]})[0], 200)
+        self.assertNotIn("未処理の本", {row["title"] for row in self.request("/api/manage")[1]["rows"]})
+        self.assertEqual(len(list((self.store.config.state / "backups").rglob("管理表.json"))), 1)
+
+    def test_staging_ids_must_not_reuse_library_ids(self):
+        text = self.cfg_path.read_text(encoding="utf-8").replace('id = "raw"', 'id = "external"')
+        self.cfg_path.write_text(text, encoding="utf-8")
+        with self.assertRaises(ValueError):
+            config.load(self.cfg_path)
 
     def test_configuration_is_independent_of_cwd(self):
         previous = Path.cwd()

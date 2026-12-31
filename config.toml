@@ -24,6 +24,15 @@ exports = "exports"
 [overrides."books/出張_考えるエンジンオンライン"]
 figures = "assets"
 
+# 管理表（/manage）。libraries の本に加えて、リーダーでは開かない置き場（OCR 待ちの本など）も並べる。
+[manage]
+file = "../../管理表.json"
+materials = ["pdf", "capture", "scan", "img", "audio"]
+
+[[manage.staging]]
+id = "raw_books"
+path = "../../raw_books"
+
 [integrations]
 claude = "claude"
 chromium = "" # Automatic Windows / Scoop / Playwright / Linux detection when empty.

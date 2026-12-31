@@ -23,6 +23,15 @@ exports = "exports"
 [overrides."books/出張_考えるエンジンオンライン"]
 figures = "assets"
 
+# 管理表（/manage）。OCR 待ちの本（raw_books）も、リーダーでは開かずに一覧だけに並べる。
+[manage]
+file = "/srv/data/book-reader/管理表.json"
+materials = ["pdf", "capture", "scan", "img", "audio"]
+
+[[manage.staging]]
+id = "raw_books"
+path = "/srv/data/book-reader/raw_books"
+
 [integrations]
 claude = "claude"
 chromium = "" # 空なら PATH と標準の場所（/usr/bin/chromium など）から探す。

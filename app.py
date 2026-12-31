@@ -20,6 +20,7 @@ import assistant
 import books
 import cards
 import config
+import manage
 import terminal
 from storage import Conflict, EDITABLE, Store, reference_path
 
@@ -107,7 +108,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def get(self):
         route = unquote(urlparse(self.path).path).rstrip("/") or "/"
-        pages = {"/": "library.html", "/viewer": "viewer.html", "/notes": "notes.html", "/cards": "cards.html"}
+        pages = {"/": "library.html", "/viewer": "viewer.html", "/notes": "notes.html", "/cards": "cards.html",
+                 "/manage": "manage.html"}
         if route == "/favicon.ico":
             return self.respond(b"", 204, "image/x-icon")
         if route in pages:
@@ -136,6 +138,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond({"item": item.id, "file": document.relative_to(item.root).as_posix()})
         if route == "/api/items":
             return self.respond({"items": self.store.catalog()})
+        if route == "/api/manage":
+            return self.respond(manage.table(self.store))
         if route == "/api/health":
             return self.respond({"ok": True, "claude": bool(shutil.which(self.store.config.claude)),
                                  "chromium": bool(cards.find_chrome(self.store.config.chromium))})
@@ -233,6 +237,9 @@ class Handler(BaseHTTPRequestHandler):
             # Display URLs never enter the saved Markdown.
             text = books.blocks_to_md(request["meta"], request["blocks"])
             mtime = self.store.save(token, text, request.get("mtime"))
+            return self.respond({"ok": True, "mtime": mtime})
+        if route == "/api/manage":
+            mtime = manage.save(self.store, request.get("title"), request.get("fields"), request.get("mtime"))
             return self.respond({"ok": True, "mtime": mtime})
         raise FileNotFoundError("未対応のパスです")
 
@@ -394,6 +401,9 @@ def main():
             print(f"設定: {cfg.path}")
             for library in cfg.libraries:
                 print(f"{library.id}: {library.path} ({'存在' if library.path.is_dir() else '未作成'})")
+            for place in cfg.staging:
+                print(f"{place.id}（管理表のみ）: {place.path} ({'存在' if place.path.is_dir() else '未作成'})")
+            print(f"管理表: {cfg.manage_file}")
             for item in store.catalog():
                 print(item["id"], item["counts"])
             print("Claude:", shutil.which(cfg.claude) or "未検出")

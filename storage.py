@@ -72,8 +72,15 @@ class Store:
         self.backup_run = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
 
     def items(self) -> list[Item]:
+        return self._items_in(self.config.libraries)
+
+    def staging_items(self) -> list[Item]:
+        """Books in places the management table lists but the reader does not open."""
+        return self._items_in(self.config.staging)
+
+    def _items_in(self, libraries) -> list[Item]:
         found = []
-        for lib in self.config.libraries:
+        for lib in libraries:
             if not lib.path.is_dir():
                 continue
             for directory in sorted(lib.path.iterdir()):
